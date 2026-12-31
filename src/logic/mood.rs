@@ -1,7 +1,7 @@
 //! How hot the place is. Blows, knockdowns and a close finish heat it up, time cools it down.
 
 /// From here on people get their phones out.
-pub const FILMING: f32 = 0.45;
+pub const FILMING: f32 = 0.3;
 const COOLS: f32 = 0.03;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -32,9 +32,14 @@ impl Mood {
         self.add(dt * if close { 0.05 } else { -COOLS });
     }
 
-    /// How many of so many people hold up a phone right now. Never more than four.
+    /// How many of so many people hold up a phone right now: a sixth, a quarter, and at most a third of them.
     pub fn filming(&self, crowd: usize) -> usize {
-        if self.heat < FILMING { 0 } else { (2 + (self.heat > 0.65) as usize + (self.heat > 0.85) as usize).min(crowd / 3) }
+        match self.heat {
+            h if h < FILMING => 0,
+            h if h < 0.5 => (crowd / 6).max(2).min(crowd / 3),
+            h if h < 0.75 => (crowd / 4).max(2).min(crowd / 3),
+            _ => crowd / 3,
+        }
     }
 }
 

@@ -2136,11 +2136,12 @@ fn a_search_does_not_outlive_a_load() {
     assert!(!r.show.busy(), "{}", r.show.log.join("\n"));
 }
 
-/// Phones come out when it gets hot, never more than four, and nobody holds one up for ever.
+/// Phones come out when it gets hot, a third of the crowd at most, some of them where the player looks, and nobody holds
+/// one up for ever.
 #[test]
 fn people_film_a_hot_bout_and_put_the_phone_away() {
     let phones = ["stand_cellphone_camera", "stand_cellphone_camera_overhead"].map(|n| crate::game::joaat(n) as u64);
-    let mut most = 0;
+    let (mut most, mut ahead) = (0, 0);
     for seed in 0..6 {
         let mut r = Rig::at(std::env::temp_dir().join(format!("cage2-{}-film{seed}", std::process::id())), seed);
         let place = &PLACES[1];
@@ -2154,16 +2155,43 @@ fn people_film_a_hot_bout_and_put_the_phone_away() {
         while r.show.fighting() {
             r.step(&[]);
             most = most.max(up(&r));
-            assert!(up(&r) <= 4);
+            assert!(up(&r) <= place.crowd / 3);
+            // Within thirty degrees of the line from the player to the opponent.
+            let me = r.w.borrow().things[&ME].at;
+            if let Some(foe) = r.show.foe_at() {
+                let w = r.w.borrow();
+                let line = crate::logic::ring::heading(me, foe);
+                let seen = w.things.values().filter(|t| t.task == Task::Scene && phones.contains(&t.act) && crate::logic::ring::turn(line, crate::logic::ring::heading(me, t.at)) < 0.52);
+                ahead = ahead.max(seen.count());
+            }
         }
-        r.run(25.0);
+        r.run(35.0);
         if !r.show.fighting() {
             assert_eq!(up(&r), 0, "they never stop filming");
         }
         r.w.borrow_mut().me().at[0] += 900.0;
         r.clean("film");
     }
-    assert!(most >= 2, "nobody ever filmed");
+    println!("{most} phones at once, {ahead} of them in front of the player");
+    assert!(most >= 5 && ahead >= 2, "nobody would notice: {most}, {ahead}");
+}
+
+/// Seen once in the game: both heard no order for forty seconds, and one of them lost for it. They are set up anew, and when
+/// that does not help either, nobody has won.
+#[test]
+fn two_who_never_box_start_over_and_nobody_wins() {
+    let mut r = Rig::new("frozen");
+    r.w.borrow_mut().pacifist = true;
+    r.w.borrow_mut().hour = 23;
+    let place = &PLACES[1];
+    r.w.borrow_mut().me().at = [place.host.0[0] + 1.5, place.host.0[1], place.at[2] + 1.0];
+    r.until("the opener", 90.0, |s| s.fighting() && !s.with_player());
+    r.until("the end", 90.0, |s| !s.fighting());
+    let again = r.show.log.iter().filter(|l| l.contains("both start over")).count();
+    assert!((2..=6).contains(&again), "{again}\n{}", r.show.log.join("\n"));
+    assert!(matches!(r.show.last_end, Some(End::NoContest(_))), "{:?}", r.show.last_end);
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("frozen");
 }
 
 /// A full card: two bouts of others, then the player against the one who was named at the start, for a bigger purse.

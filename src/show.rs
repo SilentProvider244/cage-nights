@@ -1815,6 +1815,11 @@ impl Show {
     }
 
     #[cfg(test)]
+    pub fn foe_at(&mut self) -> Option<crate::logic::ring::V3> {
+        self.stage.foe_at(&mut self.game)
+    }
+
+    #[cfg(test)]
     pub fn boxers(&self) -> usize {
         self.stage.count_fighters()
     }

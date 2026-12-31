@@ -16,9 +16,14 @@ struct World {
     own: f32,
     /// The game itself takes health from whoever is hit.
     real_hits: f32,
+    /// How long the game shows a fighter flinching from every blow. Nothing but an order gets them out of it.
+    flinch: f32,
 }
 
-const CASUAL: World = World { punches: 0.75, moving: 0.35, mash: 5.0, obeys: 0.9, own: 0.1, real_hits: 0.0 };
+const CASUAL: World = World { punches: 0.75, moving: 0.35, mash: 5.0, obeys: 0.9, own: 0.1, real_hits: 0.0, flinch: 0.0 };
+/// Somebody who never lets go of the button, as seen in the game: a blow every 0.7 s, and every one of them makes the
+/// other flinch. Four orders in ten are followed.
+const MASHER: World = World { punches: 2.6, moving: 0.25, mash: 6.0, obeys: 0.45, own: 0.1, real_hits: 0.0, flinch: 0.65 };
 
 struct Ran {
     end: End,
@@ -34,6 +39,7 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
     let (mut dist, mut t) = (3.0f32, 0.0f32);
     let mut moving = 0.0f32;
     let mut floor = [0.0f32; 2];
+    let mut flinch = 0.0f32;
     while b.over().is_none() {
         t += DT;
         assert!(t < 600.0, "the bout never ends: {:?}", b.phase);
@@ -48,7 +54,11 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
             swing[i] -= DT;
             floor[i] -= DT;
             look.f[i] = Seen { swing: swing[i] > 0.0, faces: true, in_ring: true, floored: floor[i] > 0.0, ..Seen::default() };
-            if (i == 1 || !human) && swing[i] < -0.4 && dist < 1.8 && rng.chance(w.own * DT) {
+            if i == 1 {
+                flinch -= DT;
+                look.f[1].react = flinch > 0.0 && swing[1] <= 0.0;
+            }
+            if (i == 1 || !human) && !look.f[i].react && swing[i] < -0.4 && dist < 1.8 && rng.chance(w.own * DT) {
                 swing[i] = 0.7;
             }
         }
@@ -67,6 +77,9 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
         drops.retain(|(at, who, n)| {
             if *at <= t {
                 look.f[*who].lost += n;
+                if *who == 1 {
+                    flinch = w.flinch;
+                }
             }
             *at > t
         });
@@ -121,7 +134,8 @@ fn balance() {
         println!("{:16} rung {tier}: casual {casual:.2} lazy {lazy:.2} sharp {sharp:.2}, {age:.0} s, {hits:.0} hits taken", fighters()[who].name);
         assert!(hits > 6.0, "opponents have to land");
         assert!((25.0..230.0).contains(&age));
-        assert!(sharp > 0.6 && lazy < 0.6 && sharp > lazy);
+        // The top of the ladder is meant to be hard for everybody.
+        assert!(sharp > if tier == 4 { 0.45 } else { 0.6 } && lazy < 0.6 && sharp > lazy);
     }
     let (first, ..) = wins(by_id("tito").unwrap(), 0, CASUAL);
     let (last, ..) = wins(by_id("ruslan").unwrap(), 4, CASUAL);
@@ -262,7 +276,7 @@ fn who_never_swings_loses() {
 
 #[test]
 fn every_way_out_ends_cleanly() {
-    let quiet = World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0 };
+    let quiet = World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0, flinch: 0.0 };
     // Fighter disappears.
     let r = run(against(0, 0, 1), CASUAL, 1, |t, l| l.f[1].gone = t > 5.0);
     assert_eq!(r.end, End::NoContest("a fighter is gone"));
@@ -316,7 +330,7 @@ fn knockouts_points_draws_and_counts() {
     for want in ["A Knockout", "A ThreeDowns", "A Points", "B CountedOut", "B ThreeDowns", "B Points"] {
         assert!(seen.contains(want), "{want} never happened: {seen:?}");
     }
-    let r = run(against(0, 0, 1), World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0 }, 1, |t, l| {
+    let r = run(against(0, 0, 1), World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0, flinch: 0.0 }, 1, |t, l| {
         // Both only pretend: swings are seen but nobody is near.
         l.dist = 3.5;
         l.f[1].swing = t % 5.0 < 0.5;
@@ -488,5 +502,30 @@ fn form_decides_bouts() {
         let (real, said) = (won as f32 / (won + lost) as f32, c.chance("a", "b"));
         println!("{a:?} against {b:?}: {real:.2}, said {said:.2}");
         assert!((real - said).abs() < 0.07, "{a:?} {b:?}: {real:.2} but said {said:.2}");
+    }
+}
+
+/// 1.2.0 as played: 23 blows in a row, and the opponent never raised a hand, because every one made them flinch.
+#[test]
+fn nobody_is_kept_busy_by_mashing() {
+    for (id, tier, from, to) in [("tito", 0, 0.8, 1.0), ("declan", 1, 0.7, 0.99), ("mack", 2, 0.5, 0.88), ("mack", 3, 0.3, 0.7), ("noor", 3, 0.5, 0.88), ("vera", 4, 0.3, 0.7), ("ruslan", 4, 0.4, 0.8)] {
+        let who = by_id(id).unwrap();
+        let (won, age, hits) = wins(who, tier, MASHER);
+        let mut longest = 0.0f32;
+        for seed in 0..100 {
+            let r = run(against(who, tier, seed), MASHER, seed + 5, |_, _| {});
+            // Blows taken in a row without a swing of their own.
+            let mut row = 0;
+            for (_, e) in &r.events {
+                match e {
+                    Event::Hit { on: Side::B, .. } => row += 1,
+                    Event::Swing(Side::B) | Event::Down(..) | Event::Bell(_) => row = 0,
+                    _ => {}
+                }
+                longest = longest.max(row as f32);
+            }
+        }
+        println!("{id:8} rung {tier}: masher wins {won:.2}, {age:.0} s, {hits:.0} hits taken, at most {longest} blows without an answer");
+        assert!((from..=to).contains(&won) && hits >= 5.0, "{id}: {won}");
     }
 }

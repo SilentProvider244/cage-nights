@@ -252,6 +252,8 @@ pub struct Stage {
     everybody: bool,
     /// Who in the crowd holds up a phone, and for how long.
     films: Vec<(usize, f32)>,
+    /// How long two fighters of the game have not thrown anything at each other.
+    idle: f32,
     speakers: Vec<Handle>,
     radio_next: f32,
     /// What is to be heard, and how often it was asked for.
@@ -423,7 +425,7 @@ fn tend_rise(game: &mut Game, p: &mut Person, dt: f32, full: i32, ring: Ring, pl
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            ring: None, notes: Vec::new(), player: None, fighters: [None; 2], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; 2], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            ring: None, notes: Vec::new(), player: None, fighters: [None; 2], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; 2], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -1199,6 +1201,13 @@ impl Stage {
         }
         self.ways = ways;
         self.refused += refused;
+        let idle = live && mine.is_none() && look.f.iter().all(|f| !f.swing && !f.floored && !f.gone);
+        self.idle = if idle { self.idle + dt } else { 0.0 };
+        if self.idle > 8.0 {
+            self.idle = 0.0;
+            self.start_over(game);
+            return look;
+        }
         self.flee_check -= dt;
         let check = live && self.flee_check <= 0.0;
         if check {
@@ -1224,6 +1233,21 @@ impl Stage {
             }
         }
         look
+    }
+
+    /// Both only stand there and hear no order: everything they are up to is thrown away, and they begin again in the middle.
+    fn start_over(&mut self, game: &mut Game) {
+        self.notes.push("nobody boxes: both start over".into());
+        for side in [Side::A, Side::B] {
+            self.send_back(game, side, true);
+        }
+        for side in [Side::A, Side::B] {
+            let Some(foe) = self.foe_of(game, side) else { continue };
+            let Some(p) = self.who(side) else { continue };
+            (p.sent, p.cut, p.stun, p.blow, p.still) = (None, false, 0.0, 0.0, 0.0);
+            game.make_fighter(p.h);
+            game.into_melee(p.h, foe, 0);
+        }
     }
 
     /// Watches swings and remembers which actions they are. Returns a newly learned one and whose it is.
@@ -1283,10 +1307,12 @@ impl Stage {
             return;
         }
         let hangs = self.who(side).is_some_and(|p| p.blow > 2.5);
+        // Only a certain swing gets anybody out of a flinch.
+        let flinches = self.who(side).map(|p| p.h).is_some_and(|h| game.melee(h).1);
         let [task, one] = self.ways;
         let share = |w: (u32, u32)| w.1 as f32 / w.0.max(1) as f32;
         let certain = !moves.is_empty()
-            && (hangs || if task.0 < 4 { false } else if one.0 < 3 || self.rng.chance(0.1) { true } else { share(one) > share(task) });
+            && (hangs || flinches || one.0 < 6 || if task.0 < 3 { self.rng.chance(0.85) } else { share(one) >= share(task) || self.rng.chance(0.1) });
         if certain {
             let start = self.rng.below(moves.len());
             for k in 0..moves.len().min(5) {
@@ -1555,21 +1581,49 @@ impl Stage {
         }
     }
 
+    #[cfg(test)]
+    pub fn foe_at(&mut self, game: &mut Game) -> Option<V3> {
+        self.you?;
+        self.foe_of(game, Side::A).and_then(|h| game.position(h))
+    }
+
     pub fn watching(&self) -> usize {
         self.crowd.len()
     }
 
-    /// So many of the crowd hold up a phone. Whoever does already goes on, the others are picked by chance.
+    /// So many of the crowd hold up a phone. Whoever does already goes on. Of the new ones every other stands where the
+    /// player looks, or nobody would notice; the rest is picked by chance.
     pub fn phones_up(&mut self, game: &mut Game, want: usize) {
         while self.films.len() < want.min(self.crowd.len()) {
-            let mut i = self.rng.below(self.crowd.len());
+            let ahead = if self.films.len() % 2 == 0 { self.in_view(game) } else { None };
+            let mut i = ahead.unwrap_or_else(|| self.rng.below(self.crowd.len()));
             while self.films.iter().any(|f| f.0 == i) {
                 i = (i + 1) % self.crowd.len();
             }
             game.scenario(self.crowd[i], FILMS[(i % 3 == 2) as usize]);
-            self.films.push((i, 10.0 + 10.0 * self.rng.unit()));
+            self.films.push((i, 18.0 + 12.0 * self.rng.unit()));
             self.notes.push(format!("somebody films it, {} now", self.films.len()));
         }
+    }
+
+    /// Whoever of the crowd stands most behind what the player looks at, and does not film yet.
+    fn in_view(&mut self, game: &mut Game) -> Option<usize> {
+        let me = self.player.and_then(|p| game.position(p.h))?;
+        let at = if self.you.is_some() { self.foe_of(game, Side::A).and_then(|h| game.position(h)) } else { None };
+        let to = heading(me, at.or(self.ring.map(|r| r.centre))?);
+        let mut best = None;
+        for i in 0..self.crowd.len() {
+            if self.films.iter().any(|f| f.0 == i) {
+                continue;
+            }
+            let Some(p) = game.position(self.crowd[i]) else { continue };
+            // The front row first: nobody sees a phone behind three heads.
+            let off = turn(to, heading(me, p)) + 0.06 * flat(me, p);
+            if best.is_none_or(|(b, _)| off < b) {
+                best = Some((off, i));
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// Every second one cheers for a moment, or the whole place goes wild for a while. Otherwise they just watch.

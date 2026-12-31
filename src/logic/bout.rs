@@ -11,6 +11,17 @@ pub const REACH: f32 = 1.9;
 pub const ORDER_RANGE: f32 = 1.7;
 const GROUP: f32 = 0.25;
 const STUCK_SWING: f32 = 2.2;
+/// An order nobody followed after this long is given again.
+const UNHEARD: f32 = 0.9;
+/// Out of a flinch the game follows at once or not at all.
+const UNHEARD_PRESSED: f32 = 0.4;
+/// Whoever took so many blows without a swing of their own hits back through the next ones.
+const ENOUGH: u32 = 3;
+/// Blows closer together than this are a flurry (seconds), and from the fourth on there is less behind them.
+const FLURRY: f32 = 1.1;
+const HASTY: f32 = 0.6;
+/// A blow into the middle of it hurts more.
+const RUNS_INTO: f32 = 1.35;
 /// A fighter gets a new task at most this often.
 pub const TASK_GAP: f32 = 4.0;
 const COUNT_TO: f32 = 10.0;
@@ -58,6 +69,8 @@ pub struct Style {
     pub hp: f32,
     /// How fast the tank empties, 1.0 is normal.
     pub burn: f32,
+    /// Swings in a row at somebody who just hammers away.
+    pub answers: u32,
 }
 
 /// What a steered fighter is up to. It changes every few seconds, by how the bout goes.
@@ -167,6 +180,8 @@ struct Swing {
     heavy: bool,
     done: bool,
     was_ordered: bool,
+    /// Thrown into a flurry of the other one, who runs right into it.
+    answer: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -199,6 +214,13 @@ pub struct Corner {
     since_task: f32,
     misses: u32,
     hits_row: u32,
+    /// Blows taken since their own last swing.
+    unanswered: u32,
+    since_hit: f32,
+    /// Blows of the flurry they are in, answered or not.
+    in_flurry: u32,
+    /// So many answers to it are out, and more follow.
+    answers: u32,
     group: Option<Group>,
     last_stand: Option<f32>,
     out_for: f32,
@@ -228,7 +250,7 @@ impl Corner {
         Self {
             style, hp, max, tank: 100.0, downs: 0, thrown: 0, landed: 0, ordered: 0, refused: 0, dealt: 0.0, fouls: 0,
             guard: 0.0, tired: false, points_off: 0.0, swing: None, since_swing: 99.0, next: 1.2, waiting: None,
-            since_task: 0.0, misses: 0, hits_row: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
+            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
             dry: 0, react_for: 0.0, dead_for: 0.0, stun: 0.0, steady: 0.0, plan: Plan::Box, plan_for: 4.0,
         }
     }
@@ -528,11 +550,15 @@ impl Bout {
                     (None, Some(style)) => self.rng.chance(style.heavy * 0.6),
                     _ => false,
                 };
-                c.swing = Some(Swing { t: 0.0, heavy, done: false, was_ordered: ordered.is_some() });
+                c.swing = Some(Swing { t: 0.0, heavy, done: false, was_ordered: ordered.is_some(), answer: c.unanswered >= ENOUGH });
                 c.waiting = None;
                 c.since_swing = 0.0;
                 c.thrown += 1;
                 c.dry = 0;
+                // Several in a row, then it starts anew.
+                let more = steered.map_or(0, |st| st.answers);
+                c.answers = if c.unanswered >= ENOUGH && c.answers + 1 < more { c.answers + 1 } else { 0 };
+                c.unanswered = if c.answers > 0 { ENOUGH } else { 0 };
                 let burn = steered.map_or(0.0, |st| st.burn);
                 c.tank = (c.tank - burn * if heavy { 9.0 } else { 5.0 }).max(0.0);
                 out.push(Event::Swing(s));
@@ -601,6 +627,9 @@ impl Bout {
         if swing.heavy {
             took *= 1.7;
         }
+        if swing.answer {
+            took *= RUNS_INTO;
+        }
         if self.c[s.i()].last_stand.is_some_and(|t| t > 0.0) {
             took *= 1.15;
         }
@@ -648,6 +677,8 @@ impl Bout {
         v.group = None;
         let guard = v.guard > 0.0;
         let tired = v.tired;
+        let hasty = v.since_hit < FLURRY && v.in_flurry >= 3;
+        v.in_flurry = if v.since_hit < FLURRY { v.in_flurry + 1 } else { 1 };
         let (weight, mut took) = match g.sum {
             _ if g.cold => (Weight::Heavy, 11.0),
             ..=14 => (Weight::Light, 4.5),
@@ -659,6 +690,9 @@ impl Bout {
         }
         if tired {
             took *= 1.25;
+        }
+        if hasty {
+            took *= HASTY;
         }
         self.land(on, weight, took, guard, true, out);
     }
@@ -675,6 +709,9 @@ impl Bout {
         let v = &mut self.c[on.i()];
         v.hp -= took;
         v.hits_row += 1;
+        // Only a flurry counts. Whoever takes their time between blows meets the usual opponent.
+        v.unanswered = if v.since_hit < FLURRY { v.unanswered + 1 } else { 1 };
+        v.since_hit = 0.0;
         v.tank = (v.tank - took * 0.3).max(0.0);
         out.push(Event::Hit { on, weight, took, blocked, by_game });
         if v.hp <= 0.0 {
@@ -697,7 +734,7 @@ impl Bout {
             return;
         }
         if let Some(style) = v.style {
-            if !blocked && weight != Weight::Light && v.guard <= 0.0 && v.steady <= 0.0 {
+            if !blocked && weight != Weight::Light && v.guard <= 0.0 && v.steady <= 0.0 && v.unanswered <= ENOUGH {
                 let long = if weight == Weight::Heavy { 0.5 } else { 0.35 };
                 v.stun = v.stun.max(long);
                 // The next blows do not hold them up any more: hit again and again they still get to answer.
@@ -716,7 +753,7 @@ impl Bout {
                 Plan::Cover => (2, 0.3),
                 Plan::AllIn => (4, 0.0),
             };
-            if v.hits_row >= from && v.guard <= 0.0 && (!v.tired || v.hits_row >= 4) {
+            if v.hits_row >= from && v.unanswered <= ENOUGH && v.guard <= 0.0 && (!v.tired || v.hits_row >= 4) {
                 let sure = v.hits_row >= 4;
                 if sure || roll < style.guard + more {
                     v.hits_row = 0;
@@ -783,6 +820,10 @@ impl Bout {
         c.tank = (c.tank + dt * 3.2).min(100.0);
         c.stun = (c.stun - dt).max(0.0);
         c.steady = (c.steady - dt).max(0.0);
+        c.since_hit += dt;
+        if c.since_hit > 1.0 + FLURRY {
+            (c.unanswered, c.answers) = (0, 0);
+        }
         let Some(style) = c.style else { return };
         c.since_task += dt;
         if let Some(t) = c.last_stand.as_mut() {
@@ -806,12 +847,13 @@ impl Bout {
             c.waiting = None;
             return;
         }
+        let pressed = c.unanswered >= ENOUGH;
         // An order nobody followed.
-        if c.waiting.is_some_and(|(t, _)| t > 0.9) {
+        if c.waiting.is_some_and(|(t, _)| t > if pressed { UNHEARD_PRESSED } else { UNHEARD }) {
             c.waiting = None;
             c.refused += 1;
             c.dry += 1;
-            c.next = 0.5;
+            c.next = if pressed { 0.1 } else { 0.5 };
         }
         let stale = c.dry >= 3 && c.dry.is_multiple_of(3) || c.since_swing > 6.0;
         let hangs = c.swing.is_some_and(|w| w.hangs());
@@ -820,14 +862,23 @@ impl Bout {
             c.next = 0.8;
             out.push(Event::Engage(s));
             if c.thrown == 0 && self.age > 40.0 {
-                self.finish(End::Win(s.other(), How::Disqualified), out);
+                // Two who both only stood there: nobody's fault, and nobody loses a stake over it.
+                let other = &self.c[s.other().i()];
+                let end = if other.style.is_some() && other.thrown == 0 { End::NoContest("nobody boxed") } else { End::Win(s.other(), How::Disqualified) };
+                self.finish(end, out);
             }
             return;
         }
         if c.stun > 0.0 {
             return;
         }
-        if !hangs && (seen.swing || c.swing.is_some()) || seen.react || c.waiting.is_some() || c.guard > 0.0 || foe.floored {
+        // The game shows a flinch for every blow. Whoever has had enough swings right out of it, or quick hands would
+        // keep them busy for good.
+        let flinches = seen.react && !pressed;
+        if pressed {
+            c.next = c.next.min(0.15);
+        }
+        if !hangs && (seen.swing || c.swing.is_some()) || flinches || c.waiting.is_some() || c.guard > 0.0 || foe.floored {
             return;
         }
         c.next -= dt;
@@ -840,7 +891,7 @@ impl Bout {
             Plan::Cover => (1.35, -0.1),
             Plan::AllIn => (1.0, 0.1),
         };
-        let heavy = r < style.heavy + heavier;
+        let heavy = r < style.heavy + heavier || pressed && self.c[s.i()].answers == 0;
         let mut gap = style.pace[0] + (style.pace[1] - style.pace[0]) * self.rng.unit();
         gap *= quick;
         let c = &mut self.c[s.i()];

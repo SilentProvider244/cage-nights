@@ -138,11 +138,11 @@ pub fn announcer() -> &'static str {
 /// The five ways to fight.
 fn kind(name: &str) -> Style {
     match name {
-        "brawler" => Style { pace: [1.1, 2.0], power: 8.4, aim: 0.78, heavy: 0.35, guard: 0.1, hp: 160.0, burn: 1.2 },
-        "flurry" => Style { pace: [0.75, 1.45], power: 6.4, aim: 0.82, heavy: 0.1, guard: 0.2, hp: 160.0, burn: 0.8 },
-        "heavy" => Style { pace: [1.9, 3.0], power: 8.6, aim: 0.78, heavy: 0.45, guard: 0.25, hp: 165.0, burn: 0.9 },
-        "counter" => Style { pace: [1.4, 2.4], power: 7.4, aim: 0.84, heavy: 0.28, guard: 0.7, hp: 145.0, burn: 0.7 },
-        _ => Style { pace: [1.2, 2.1], power: 6.4, aim: 0.86, heavy: 0.28, guard: 0.35, hp: 152.0, burn: 0.6 },
+        "brawler" => Style { pace: [1.1, 2.0], power: 8.4, aim: 0.78, heavy: 0.35, guard: 0.1, hp: 160.0, burn: 1.2, answers: 2 },
+        "flurry" => Style { pace: [0.75, 1.45], power: 6.4, aim: 0.82, heavy: 0.1, guard: 0.2, hp: 160.0, burn: 0.8, answers: 2 },
+        "heavy" => Style { pace: [1.9, 3.0], power: 8.6, aim: 0.78, heavy: 0.45, guard: 0.25, hp: 165.0, burn: 0.9, answers: 2 },
+        "counter" => Style { pace: [1.4, 2.4], power: 7.4, aim: 0.84, heavy: 0.28, guard: 0.7, hp: 145.0, burn: 0.7, answers: 2 },
+        _ => Style { pace: [1.2, 2.1], power: 6.4, aim: 0.86, heavy: 0.28, guard: 0.35, hp: 152.0, burn: 0.6, answers: 2 },
     }
 }
 
@@ -152,6 +152,7 @@ pub fn trained(who: usize, tier: u32, lost_to_player: u32) -> Style {
     let t = tier.min(4) as f32;
     s.hp *= 0.9 + 0.08 * t;
     s.power *= 0.88 + 0.07 * t;
+    s.answers = [2, 2, 3, 3, 4][tier.min(4) as usize];
     s.aim = (s.aim * (0.88 + 0.04 * t) + 0.02 * lost_to_player.min(4) as f32).min(0.95);
     s.pace = [s.pace[0] * (1.12 - 0.05 * t), s.pace[1] * (1.12 - 0.05 * t)];
     s
