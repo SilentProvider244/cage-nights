@@ -614,7 +614,7 @@ impl Backend for Fake {
             one(0)
         }
         else if is(&c::TASK_START_SCENARIO_IN_PLACE_HASH) {
-            let names = ["stand_cheer", "stand_armscrossed", "stand_drink", "stand_cellphone", "stand_smoke"];
+            let names = ["stand_cheer", "stand_armscrossed", "stand_drink", "stand_cellphone", "stand_smoke", "stand_cellphone_camera", "stand_cellphone_camera_overhead"];
             if !names.iter().any(|n| joaat(n) == a[2] as u32) { w.bad("unknown scenario".into()); }
             t.task = Task::Scene;
             t.act = a[2];
@@ -855,7 +855,9 @@ fn a_whole_night() {
     assert_eq!(cash, 5000 + earned);
     assert_eq!(r.show.career.wins + r.show.career.losses + r.show.career.draws, 1);
     // What was saved comes back.
-    let (saved, _) = career::load(&r.dir);
+    let (mut saved, _) = career::load(&r.dir);
+    // Heals by the second, and is written with whatever comes next.
+    saved.sore = r.show.career.sore;
     assert_eq!(saved, r.show.career);
 }
 
@@ -2132,4 +2134,97 @@ fn a_search_does_not_outlive_a_load() {
     r.w.borrow_mut().loading = false;
     r.run(12.0);
     assert!(!r.show.busy(), "{}", r.show.log.join("\n"));
+}
+
+/// Phones come out when it gets hot, never more than four, and nobody holds one up for ever.
+#[test]
+fn people_film_a_hot_bout_and_put_the_phone_away() {
+    let phones = ["stand_cellphone_camera", "stand_cellphone_camera_overhead"].map(|n| crate::game::joaat(n) as u64);
+    let mut most = 0;
+    for seed in 0..6 {
+        let mut r = Rig::at(std::env::temp_dir().join(format!("cage2-{}-film{seed}", std::process::id())), seed);
+        let place = &PLACES[1];
+        r.w.borrow_mut().hour = 23;
+        r.w.borrow_mut().me().at = [place.host.0[0] + 1.5, place.host.0[1], place.at[2] + 1.0];
+        r.take(0);
+        r.take(0);
+        r.until("the bout", 120.0, |s| s.fighting() && s.with_player());
+        let up = |r: &Rig| r.w.borrow().things.values().filter(|t| t.task == Task::Scene && phones.contains(&t.act)).count();
+        assert_eq!(up(&r), 0, "somebody films an empty cage");
+        while r.show.fighting() {
+            r.step(&[]);
+            most = most.max(up(&r));
+            assert!(up(&r) <= 4);
+        }
+        r.run(25.0);
+        if !r.show.fighting() {
+            assert_eq!(up(&r), 0, "they never stop filming");
+        }
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.clean("film");
+    }
+    assert!(most >= 2, "nobody ever filmed");
+}
+
+/// A full card: two bouts of others, then the player against the one who was named at the start, for a bigger purse.
+#[test]
+fn a_full_card_ends_with_the_player() {
+    let mut r = Rig::new("fullcard");
+    let place = &PLACES[1];
+    r.w.borrow_mut().hour = 23;
+    r.w.borrow_mut().me().at = [place.host.0[0] + 1.5, place.host.0[1], place.at[2] + 1.0];
+    r.take(4);
+    let named = r.show.hud.menu.clone();
+    r.run(0.2);
+    let sub = r.show.hud.menu.clone().or(named).unwrap().sub;
+    for n in 1..=2 {
+        r.until("the card", 60.0, |s| s.hud.menu.is_some());
+        let m = r.show.hud.menu.clone().unwrap();
+        assert_eq!((m.title.as_str(), m.sub.as_str()), (format!("Fight {n} of 3").as_str(), sub.as_str()));
+        assert!(m.items[0].1.contains('x') && !sub.contains(&m.items[0].0) && !sub.contains(&m.items[1].0), "{m:?}");
+        r.take(0);
+        r.take(if n == 1 { 0 } else { 1 });
+        r.until("others box", 120.0, |s| s.fighting());
+        assert!(!r.show.with_player());
+        r.until("the end", 400.0, |s| !s.fighting());
+        assert_eq!(r.show.career.open_bet, 0);
+    }
+    r.until("the main event", 60.0, |s| s.hud.menu.is_some());
+    let foe = crate::logic::roster::fighters()[r.show.last_foe.unwrap()].name.clone();
+    assert!(sub.contains(&foe), "{sub} but {foe}");
+    let purse = r.show.career.purse();
+    r.take(0);
+    r.until("the bout", 120.0, |s| s.fighting() && s.with_player());
+    let earned = r.show.career.earned;
+    r.until("the end", 400.0, |s| !s.fighting());
+    let c = &r.show.career;
+    assert!(c.wins + c.losses + c.draws == 1);
+    if c.wins == 1 {
+        assert_eq!(c.earned - earned, purse * 3 / 2);
+    }
+    let all: u32 = c.cast.values().map(|f| f.wins + f.losses + f.draws).sum();
+    assert_eq!(all, 5, "two bouts of two and one against the player: {:?}", c.cast);
+    r.leave();
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("full card");
+}
+
+/// Back out of a full card: the next fight is a plain one again.
+#[test]
+fn a_full_card_can_be_left() {
+    let mut r = Rig::new("nocard");
+    let place = &PLACES[1];
+    r.w.borrow_mut().hour = 23;
+    r.w.borrow_mut().me().at = [place.host.0[0] + 1.5, place.host.0[1], place.at[2] + 1.0];
+    r.take(4);
+    r.run(0.6);
+    r.step(&[Press::Back]);
+    r.run(0.6);
+    assert_eq!(r.show.hud.menu.as_ref().unwrap().items.len(), 7);
+    r.take(3);
+    r.run(0.2);
+    assert_eq!(r.show.hud.menu.as_ref().unwrap().title, "Bet on a fight");
+    r.leave();
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("left card");
 }

@@ -60,6 +60,19 @@ pub struct Style {
     pub burn: f32,
 }
 
+/// What a steered fighter is up to. It changes every few seconds, by how the bout goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Plan {
+    #[default]
+    Box,
+    /// Smells blood: more swings, less care.
+    Press,
+    /// Hides behind the arms, gets the breath back and answers.
+    Cover,
+    /// Nothing left to lose.
+    AllIn,
+}
+
 /// What is seen of one fighter this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Seen {
@@ -135,6 +148,7 @@ pub enum Event {
     /// Hit cleanly: no order for so many seconds.
     Stagger(Side, f32),
     Guard(Side),
+    Plan(Side, Plan),
     Tired(Side),
     LastStand(Side),
     Down(Side, u32),
@@ -199,6 +213,8 @@ pub struct Corner {
     stun: f32,
     /// Comes out of the guard with an answer that blows do not stop any more, for this long.
     steady: f32,
+    pub plan: Plan,
+    plan_for: f32,
 }
 
 impl Swing {
@@ -213,7 +229,7 @@ impl Corner {
             style, hp, max, tank: 100.0, downs: 0, thrown: 0, landed: 0, ordered: 0, refused: 0, dealt: 0.0, fouls: 0,
             guard: 0.0, tired: false, points_off: 0.0, swing: None, since_swing: 99.0, next: 1.2, waiting: None,
             since_task: 0.0, misses: 0, hits_row: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
-            dry: 0, react_for: 0.0, dead_for: 0.0, stun: 0.0, steady: 0.0,
+            dry: 0, react_for: 0.0, dead_for: 0.0, stun: 0.0, steady: 0.0, plan: Plan::Box, plan_for: 4.0,
         }
     }
 }
@@ -694,9 +710,15 @@ impl Bout {
                 out.push(Event::Stagger(on, long));
             }
             // Three in a row may bring the arms up, the fourth always does: nobody is beaten without an answer.
-            if v.hits_row >= 3 && v.guard <= 0.0 && (!v.tired || v.hits_row >= 4) {
+            let (from, more) = match v.plan {
+                Plan::Box => (3, 0.0),
+                Plan::Press => (3, -0.1),
+                Plan::Cover => (2, 0.3),
+                Plan::AllIn => (4, 0.0),
+            };
+            if v.hits_row >= from && v.guard <= 0.0 && (!v.tired || v.hits_row >= 4) {
                 let sure = v.hits_row >= 4;
-                if sure || roll < style.guard {
+                if sure || roll < style.guard + more {
                     v.hits_row = 0;
                     v.stun = 0.0;
                     v.guard = 0.7 + 0.5 * roll;
@@ -713,8 +735,47 @@ impl Bout {
         }
     }
 
+    /// A new plan every few seconds. Nobody hides for long: after the cover comes something else.
+    fn think(&mut self, dt: f32, s: Side, out: &mut Vec<Event>) {
+        let behind = self.points(s.other()) - self.points(s);
+        let late = self.round >= self.rules.rounds && self.rules.rounds > 1 && self.clock < 25.0;
+        let foe = self.c[s.other().i()];
+        let c = self.c[s.i()];
+        let Some(style) = c.style else { return };
+        let last = c.last_stand.is_some_and(|t| t > 0.0);
+        let plan_for = c.plan_for - dt;
+        self.c[s.i()].plan_for = plan_for;
+        if c.stun > 0.0 || plan_for > 0.0 && !(last && c.plan != Plan::AllIn) {
+            return;
+        }
+        let (me, other, roll) = (c.hp / c.max, foe.hp / foe.max, self.rng.unit());
+        let plan = if last || late && behind > 8.0 {
+            Plan::AllIn
+        } else if c.plan != Plan::Cover && (c.tired || me < 0.5 && other > me + 0.15) && roll < 0.35 + style.guard {
+            Plan::Cover
+        } else if (other < 0.4 || me > other + 0.2 || foe.tired) && roll < 0.75 {
+            Plan::Press
+        } else {
+            Plan::Box
+        };
+        let long = if plan == Plan::Cover { 2.6 } else { 3.5 + 2.5 * self.rng.unit() };
+        let c = &mut self.c[s.i()];
+        c.plan_for = long;
+        if plan == Plan::Cover && c.guard <= 0.0 && c.swing.is_none() && c.waiting.is_none() {
+            c.guard = 0.7;
+            c.counter = true;
+        }
+        if c.plan != plan {
+            c.plan = plan;
+            out.push(Event::Plan(s, plan));
+        }
+    }
+
     /// Gives orders, rarely, and never into a running swing.
     fn steer(&mut self, dt: f32, look: &Look, s: Side, out: &mut Vec<Event>) {
+        if !look.f[s.i()].floored && look.f[s.i()].in_ring {
+            self.think(dt, s, out);
+        }
         let seen = look.f[s.i()];
         let foe = look.f[s.other().i()];
         let r = self.rng.unit();
@@ -773,8 +834,15 @@ impl Bout {
         if c.next > 0.0 || look.dist > ORDER_RANGE {
             return;
         }
-        let heavy = r < style.heavy;
+        let (quick, heavier) = match self.c[s.i()].plan {
+            Plan::Box => (1.0, 0.0),
+            Plan::Press => (0.9, 0.05),
+            Plan::Cover => (1.35, -0.1),
+            Plan::AllIn => (1.0, 0.1),
+        };
+        let heavy = r < style.heavy + heavier;
         let mut gap = style.pace[0] + (style.pace[1] - style.pace[0]) * self.rng.unit();
+        gap *= quick;
         let c = &mut self.c[s.i()];
         if c.tired {
             gap *= 1.7;
@@ -826,6 +894,7 @@ impl Bout {
             c.hp = c.max * if c.downs == 1 { 0.45 } else { 0.32 };
             c.tank = c.tank.max(55.0);
             c.last_stand = None;
+            (c.plan, c.plan_for) = (Plan::Box, 2.0);
             c.cold_lock = 1.0;
             out.push(Event::Up(down));
             self.drain_groups();

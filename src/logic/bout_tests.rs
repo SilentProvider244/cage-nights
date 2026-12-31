@@ -131,13 +131,16 @@ fn balance() {
 #[test]
 fn standing_still_gets_you_hit() {
     let still = World { punches: 0.0, moving: 0.0, mash: 0.0, ..CASUAL };
+    let mut all = (0, 0);
     for seed in 0..60 {
         let r = run(against(seed as usize % 22, 0, seed), still, seed, |_, _| {});
         assert!(matches!(r.end, End::Win(Side::B, How::CountedOut)), "{:?}", r.end);
         let swings = count(&r, |e| *e == Event::Swing(Side::B));
         let hits = count(&r, |e| matches!(e, Event::Hit { on: Side::A, .. }));
-        assert!(hits * 2 >= swings, "{hits} of {swings}");
+        assert!(hits * 5 >= swings * 2, "{hits} of {swings}");
+        all = (all.0 + hits, all.1 + swings);
     }
+    assert!(all.0 * 5 > all.1 * 3, "{all:?}");
 }
 
 #[test]
@@ -421,4 +424,69 @@ fn a_clean_blow_stops_the_answer() {
     }
     println!("{hits} clean blows, {answers} blows back");
     assert!(hits > 200 && answers > 100);
+}
+
+/// They read the bout: press when ahead, hide when hurt, throw everything at the end. And nobody only hides.
+#[test]
+fn plans_follow_the_bout() {
+    let mut seen = std::collections::BTreeMap::new();
+    for seed in 0..120 {
+        let r = run(against(seed as usize % 22, seed as u32 % 5, seed), CASUAL, seed, |_, _| {});
+        let mut last = Plan::Box;
+        for (_, e) in &r.events {
+            if let Event::Up(Side::B) = e {
+                last = Plan::Box;
+            }
+            if let Event::Plan(s, p) = e {
+                assert_eq!(*s, Side::B, "the player is not steered");
+                assert!(*p != last || *p == Plan::Box, "{p:?} twice");
+                last = *p;
+                *seen.entry(format!("{p:?}")).or_insert(0) += 1;
+            }
+        }
+        // Somebody in reach is never left alone for long.
+        let mut swing = 0.0f32;
+        for (t, e) in &r.events {
+            match e {
+                Event::Strike(Side::B, _) | Event::Down(..) | Event::Count(..) | Event::Up(_) | Event::RoundOver(_) | Event::Bell(_) => {
+                    assert!(t - swing < 9.5, "seed {seed}: {:.1} s without a try", t - swing);
+                    swing = *t;
+                }
+                _ => {}
+            }
+        }
+    }
+    println!("{seen:?}");
+    assert_eq!(seen.len(), 4, "{seen:?}");
+}
+
+/// What the odds promise is what the bouts do: the better record wins more often, about as often as it says.
+#[test]
+fn form_decides_bouts() {
+    use crate::logic::career::{Career, Form};
+    for (a, b) in [((9, 1, 0.0), (1, 9, 0.0)), ((3, 1, 0.0), (0, 0, 0.0)), ((5, 2, 0.0), (1, 3, 0.0)), ((0, 0, 0.0), (0, 0, 0.1)), ((0, 0, 0.0), (0, 0, 0.2)), ((0, 0, 0.0), (0, 0, 0.0))] {
+        let form = |x: (u32, u32, f32)| Form { wins: x.0, losses: x.1, draws: 0, hurt: x.2 };
+        let (fa, fb) = (form(a), form(b));
+        let mut c = Career::default();
+        c.cast.insert("a".into(), fa.clone());
+        c.cast.insert("b".into(), fb.clone());
+        let (mut won, mut lost) = (0, 0);
+        for seed in 0..1200u64 {
+            // Each pair in both corners.
+            let (who, turned) = (seed as usize / 2 % 22, seed % 2 == 1);
+            let (l, r) = if turned { (&fb, &fa) } else { (&fa, &fb) };
+            let style = |f| crate::logic::roster::in_form(trained(who, 2, 0), f);
+            let mut bout = Bout::new(Err(style(l)), style(r), Rules::default(), seed / 2);
+            bout.c[0].hp *= 1.0 - l.hurt;
+            bout.c[1].hp *= 1.0 - r.hurt;
+            match run(bout, World { own: 0.2, ..CASUAL }, seed / 2, |_, _| {}).end {
+                End::Win(s, _) if (s == Side::B) == turned => won += 1,
+                End::Win(..) => lost += 1,
+                _ => {}
+            }
+        }
+        let (real, said) = (won as f32 / (won + lost) as f32, c.chance("a", "b"));
+        println!("{a:?} against {b:?}: {real:.2}, said {said:.2}");
+        assert!((real - said).abs() < 0.07, "{a:?} {b:?}: {real:.2} but said {said:.2}");
+    }
 }

@@ -337,6 +337,9 @@ pub fn draw(s: &Overlay, hud: &Hud) {
             p.bar(x, y, w, h, f.hp[i], color, i == 0);
             p.bar(x, y + h + u * 0.35, w, u * 0.4, f.tank[i], fade(color, 0.45), i == 0);
             p.fit(edge, y - u * 2.6, &f.names[i], 2.0, w * 0.8, color, align);
+            if let Some(plan) = f.plan[i] {
+                p.fit(edge, y + h + u * 1.0, plan, 1.5, w * 0.8, fade(color, 0.85), align);
+            }
             for d in 0..f.downs[i].min(3) {
                 let off = u * (0.8 + 1.8 * d as f32);
                 s.circle(if i == 0 { x + w - off } else { x + off }, y - u * 1.3, u * 0.6, FOE, 0.0);
@@ -535,7 +538,7 @@ mod tests {
     fn the_screen_can_be_drawn() {
         let fight = Hud {
             fight: Some(FightView {
-                names: ["You".into(), "Declan".into()], hp: [0.8, 0.35], tank: [0.6, 0.2], downs: [0, 2], round: "Round 2 of 3".into(), clock: 42.0, player: true,
+                names: ["You".into(), "Declan".into()], hp: [0.8, 0.35], tank: [0.6, 0.2], downs: [0, 2], round: "Round 2 of 3".into(), clock: 42.0, player: true, plan: [None, Some("covers up")],
             }),
             count: Some(("Declan".into(), 6, None)),
             speech: Some(("Declan".into(), "It's just a fight, yeah?".into(), true)),

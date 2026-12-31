@@ -8,10 +8,13 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 **What.**
 - **Fight Night**: three rounds against somebody from your rung. A purse, a bet on yourself, five rungs, a belt at the top.
+- **Full card**: two bouts of others first, with a bet on each if you like, then you as the main event for one and a half times the purse.
 - **Survival** ($100): six rounds, three opponents each. **Survival Hardcore** ($250): no last round. Your damage stays; after every round take the pot or go on.
 - **Bets**: Crane takes them, on two strangers or on yourself. He stands at the cage with his name over his head.
 
 ![Crane's menu](docs/menu.jpg)
+
+**Records.** Every fighter has a record, and every bout in the cage counts for it. Winners get stronger, and the odds follow the records. Whoever was beaten up starts the next bout with less on the bar, you as well: yours is back after five minutes at most.
 
 **How.** Fight with the game's own fists. Both have a bar: turquoise is you, yellow is the other one. On the floor, hammer **E** to get up before ten. A referee keeps the other one off whoever is down. Hitting somebody on the floor costs a warning, then points, then the fight. Leaving the cage for eight seconds loses it. Weapons do not work in the cage or right around it, and the police stay away while you fight. Hip-hop plays from the game's own radio, metal in Survival.
 

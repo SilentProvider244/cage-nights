@@ -157,6 +157,14 @@ pub fn trained(who: usize, tier: u32, lost_to_player: u32) -> Style {
     s
 }
 
+/// Better or worse than usual, by what is behind them.
+pub fn in_form(mut s: Style, form: &super::career::Form) -> Style {
+    let k = form.strength();
+    s.hp *= k;
+    s.power *= k;
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

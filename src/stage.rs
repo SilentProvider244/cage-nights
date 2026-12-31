@@ -26,6 +26,8 @@ const SPEAKER: u64 = 0x0BC2_D03B_8F26_694C;
 /// What people around the cage do.
 /// What they do while nothing much happens. Nobody claps all night.
 const ACTS: [&str; 5] = ["stand_armscrossed", "stand_drink", "stand_armscrossed", "stand_cellphone", "stand_smoke"];
+/// Holding up a phone at the cage, and over the heads of the others from the back row.
+const FILMS: [&str; 2] = ["stand_cellphone_camera", "stand_cellphone_camera_overhead"];
 /// From the centre to a post, as at the measured places.
 const POST: f32 = 3.6;
 /// How far the gate stands open, radians.
@@ -248,6 +250,8 @@ pub struct Stage {
     /// How long they still go wild.
     wild: f32,
     everybody: bool,
+    /// Who in the crowd holds up a phone, and for how long.
+    films: Vec<(usize, f32)>,
     speakers: Vec<Handle>,
     radio_next: f32,
     /// What is to be heard, and how often it was asked for.
@@ -419,7 +423,7 @@ fn tend_rise(game: &mut Game, p: &mut Person, dt: f32, full: i32, ring: Ring, pl
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            ring: None, notes: Vec::new(), player: None, fighters: [None; 2], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; 2], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            ring: None, notes: Vec::new(), player: None, fighters: [None; 2], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; 2], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -1481,10 +1485,18 @@ impl Stage {
         self.see_out(game, dt);
         self.keep_crane(game, dt);
         self.referee_steps(game, dt, ring);
+        for f in &mut self.films {
+            f.1 -= dt;
+        }
+        for (i, _) in self.films.extract_if(.., |f| f.1 <= 0.0) {
+            if let Some(h) = self.crowd.get(i) {
+                game.scenario(*h, ACTS[i % ACTS.len()]);
+            }
+        }
         if self.wild > 0.0 {
             self.wild -= dt;
             if self.wild <= 0.0 {
-                for (i, h) in self.crowd.iter().enumerate().filter(|(i, _)| self.everybody || i % 2 == 0) {
+                for (i, h) in self.crowd.iter().enumerate().filter(|(i, _)| (self.everybody || i % 2 == 0) && !self.films.iter().any(|f| f.0 == *i)) {
                     game.scenario(*h, ACTS[i % ACTS.len()]);
                 }
             }
@@ -1543,11 +1555,28 @@ impl Stage {
         }
     }
 
+    pub fn watching(&self) -> usize {
+        self.crowd.len()
+    }
+
+    /// So many of the crowd hold up a phone. Whoever does already goes on, the others are picked by chance.
+    pub fn phones_up(&mut self, game: &mut Game, want: usize) {
+        while self.films.len() < want.min(self.crowd.len()) {
+            let mut i = self.rng.below(self.crowd.len());
+            while self.films.iter().any(|f| f.0 == i) {
+                i = (i + 1) % self.crowd.len();
+            }
+            game.scenario(self.crowd[i], FILMS[(i % 3 == 2) as usize]);
+            self.films.push((i, 10.0 + 10.0 * self.rng.unit()));
+            self.notes.push(format!("somebody films it, {} now", self.films.len()));
+        }
+    }
+
     /// Every second one cheers for a moment, or the whole place goes wild for a while. Otherwise they just watch.
     pub fn cheer(&mut self, game: &mut Game, all: bool) {
         for (i, h) in self.crowd.iter().enumerate() {
             let does = self.wild > 0.0 && (self.everybody || i % 2 == 0);
-            if !does && (all || i % 2 == 0) {
+            if !does && (all || i % 2 == 0) && !self.films.iter().any(|f| f.0 == i) {
                 game.scenario(*h, "stand_cheer");
             }
         }
@@ -1723,6 +1752,7 @@ impl Stage {
         }
         self.speakers.clear();
         (self.wild, self.lit, self.armed) = (0.0, false, false);
+        self.films.clear();
         for h in self.host.take().into_iter().chain(self.referee.take()).chain(self.crowd.drain(..)) {
             game.delete_ped(h);
             self.removed += 1;
