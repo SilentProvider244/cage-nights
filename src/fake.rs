@@ -2140,7 +2140,8 @@ fn a_search_does_not_outlive_a_load() {
 /// one up for ever.
 #[test]
 fn people_film_a_hot_bout_and_put_the_phone_away() {
-    let phones = ["stand_cellphone_camera", "stand_cellphone_camera_overhead"].map(|n| crate::game::joaat(n) as u64);
+    let phones = ["stand_cellphone_camera_overhead"].map(|n| crate::game::joaat(n) as u64);
+    let staring = ["stand_cellphone", "stand_cellphone_camera"].map(|n| crate::game::joaat(n) as u64);
     let (mut most, mut ahead) = (0, 0);
     for seed in 0..6 {
         let mut r = Rig::at(std::env::temp_dir().join(format!("cage2-{}-film{seed}", std::process::id())), seed);
@@ -2156,6 +2157,7 @@ fn people_film_a_hot_bout_and_put_the_phone_away() {
             r.step(&[]);
             most = most.max(up(&r));
             assert!(up(&r) <= place.crowd / 3);
+            assert!(!r.w.borrow().things.values().any(|t| t.task == Task::Scene && staring.contains(&t.act)), "somebody stares at a phone");
             // Within thirty degrees of the line from the player to the opponent.
             let me = r.w.borrow().things[&ME].at;
             if let Some(foe) = r.show.foe_at() {

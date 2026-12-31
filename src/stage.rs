@@ -24,10 +24,10 @@ const ASK: u32 = 8;
 /// Plays the game's own radio.
 const SPEAKER: u64 = 0x0BC2_D03B_8F26_694C;
 /// What people around the cage do.
-/// What they do while nothing much happens. Nobody claps all night.
-const ACTS: [&str; 5] = ["stand_armscrossed", "stand_drink", "stand_armscrossed", "stand_cellphone", "stand_smoke"];
-/// Holding up a phone at the cage, and over the heads of the others from the back row.
-const FILMS: [&str; 2] = ["stand_cellphone_camera", "stand_cellphone_camera_overhead"];
+/// What they do while nothing much happens. Nobody claps all night, and nobody reads messages: a phone at the cage films.
+const ACTS: [&str; 4] = ["stand_armscrossed", "stand_drink", "stand_armscrossed", "stand_smoke"];
+/// The phone up over the head. Held in front of the chest it looks like reading messages.
+const FILMS: &str = "stand_cellphone_camera_overhead";
 /// From the centre to a post, as at the measured places.
 const POST: f32 = 3.6;
 /// How far the gate stands open, radians.
@@ -1600,7 +1600,7 @@ impl Stage {
             while self.films.iter().any(|f| f.0 == i) {
                 i = (i + 1) % self.crowd.len();
             }
-            game.scenario(self.crowd[i], FILMS[(i % 3 == 2) as usize]);
+            game.scenario(self.crowd[i], FILMS);
             self.films.push((i, 18.0 + 12.0 * self.rng.unit()));
             self.notes.push(format!("somebody films it, {} now", self.films.len()));
         }
