@@ -588,6 +588,7 @@ impl Backend for Fake {
             one(0)
         }
         else if is(&c::SET_PED_BRAWLING_STYLE) { if id == ME { w.bad("the player's own hands".into()); } w.hands.insert(id, a[2] as u32); one(0) }
+        else if is(&c::GET_PED_BRAWLING_STYLE) { one(w.hands.get(&id).copied().unwrap_or(0) as u64) }
         else if is(&c::SET_PED_LOCO_INJURED) {
             if id != ME || (a[2] != 0) != (fl(a[3]) > 0.0) { w.bad(format!("limp {a:?}")); }
             if a[2] != 0 { w.limps.insert(id, fl(a[3])); } else { w.limps.remove(&id); }
@@ -2428,6 +2429,7 @@ fn trained_hands_are_seen() {
     r.run(120.0);
     let w = r.w.borrow();
     let known = [crate::logic::roster::LIKE_JASON, crate::logic::roster::LIKE_LUCIA].map(joaat);
+    assert!(r.show.log.iter().any(|l| l.contains("hands BS_") && l.contains(": taken")));
     assert!(!w.hands.is_empty() && w.hands.values().all(|h| known.contains(h)), "{:?}", w.hands);
     drop(w);
     r.w.borrow_mut().me().at[0] += 900.0;

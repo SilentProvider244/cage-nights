@@ -72,6 +72,7 @@ pub const VISE_ADD_CASH: Cmd = Cmd { name: "VISE::_ADD_CASH", hash: 0x5649534543
 pub const VISE_SHOW_SUBTITLE: Cmd = Cmd { name: "VISE::_SHOW_SUBTITLE", hash: 0x5649534553554231, cells: 2 };
 pub const VISE_CLEAR_SUBTITLE: Cmd = Cmd { name: "VISE::_CLEAR_SUBTITLE", hash: 0x5649534553554230, cells: 1 };
 pub const SET_PED_BRAWLING_STYLE: Cmd = Cmd { name: "PED::_SET_PED_BRAWLING_STYLE", hash: 0xD7732A927457C33B, cells: 3 };
+pub const GET_PED_BRAWLING_STYLE: Cmd = Cmd { name: "PED::_GET_PED_BRAWLING_STYLE", hash: 0xBBA013AE1394A641, cells: 2 };
 pub const SET_PED_LOCO_INJURED: Cmd = Cmd { name: "PED::_FAKE_SET_PED_LOCO_INJURED", hash: 0xA7167B7E74C34F7E, cells: 4 };
 pub const ADD_TO_CLOCK_TIME: Cmd = Cmd { name: "CLOCK::ADD_TO_CLOCK_TIME", hash: 0x88FE2CC95483DAE3, cells: 3 };
 pub const SET_PLAYER_WANTED_LEVEL: Cmd = Cmd { name: "PLAYER::SET_PLAYER_WANTED_LEVEL", hash: 0x88C97E5E37D82C5F, cells: 3 };
@@ -207,6 +208,7 @@ pub const ALL: &[&Cmd] = &[
     &VISE_SHOW_SUBTITLE,
     &VISE_CLEAR_SUBTITLE,
     &SET_PED_BRAWLING_STYLE,
+    &GET_PED_BRAWLING_STYLE,
     &SET_PED_LOCO_INJURED,
     &ADD_TO_CLOCK_TIME,
     &SET_PLAYER_WANTED_LEVEL,

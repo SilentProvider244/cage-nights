@@ -956,6 +956,8 @@ impl Show {
         self.banner(t("Police!"), t("Everybody out. Do not get caught."), 5.0);
         if let Some(h) = self.game.player() {
             self.game.set_wanted(h, 2);
+            let stars = self.game.wanted(h);
+            self.log.push(format!("raid stars: asked for 2, now {stars}"));
         }
         self.flight = Some((self.tonight, 0.0, 0.0));
         self.mode = Mode::Raid { t: 0.0 };

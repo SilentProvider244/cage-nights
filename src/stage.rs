@@ -1023,7 +1023,8 @@ impl Stage {
             What::Fighter(slot) => {
                 game.make_fighter(h);
                 if let Some(style) = self.hands[slot] {
-                    game.hands(h, style);
+                    let [was, now] = game.hands(h, style);
+                    self.notes.push(format!("fighter {slot} hands {style}: {}, {was:08X} -> {now:08X}", if now == joaat(style) { "taken" } else { "refused" }));
                 }
                 game.set_max_health(h, TOUGH);
                 game.set_health(h, TOUGH);
@@ -1868,6 +1869,7 @@ impl Stage {
         let (from, look) = before_the_bell(ring, at, me, 0.0);
         let Some(cam) = game.camera(from, look, 40.0) else { return false };
         self.shot = Some(Shot { cam, of, angle: 0.0, t: 0.0, opening: Some(you) });
+        self.notes.push("camera before the bell".into());
         true
     }
 

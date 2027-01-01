@@ -827,9 +827,12 @@ impl Game {
         self.call(&c::VISE_SHOW_SUBTITLE, &[raw.as_ptr() as u64, i(ms)]).map(|r| r[0] as u32).filter(|id| *id != 0)
     }
 
-    /// Throws hands like one of the game's heroes.
-    pub fn hands(&mut self, h: Handle, style: &str) {
+    /// Throws hands like one of the game's heroes. Gives back what the game says about it before and after.
+    pub fn hands(&mut self, h: Handle, style: &str) -> [u32; 2] {
+        let mut now = || self.call(&c::GET_PED_BRAWLING_STYLE, &h.0).map_or(0, |r| r[0] as u32);
+        let before = now();
         self.call(&c::SET_PED_BRAWLING_STYLE, &[h.0[0], h.0[1], joaat(style) as u64]);
+        [before, self.call(&c::GET_PED_BRAWLING_STYLE, &h.0).map_or(0, |r| r[0] as u32)]
     }
 
     /// Walks like somebody who was beaten up, 0 to 1. Zero gives the usual walk back.
