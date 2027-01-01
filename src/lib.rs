@@ -373,7 +373,7 @@ unsafe extern "C" fn vise_init(host: *const c_void, info: *mut c_void) -> i32 {
             (info.major, info.minor) = (1, 1);
             info.name = Text::new("cage-nights");
             info.version = Text::new(env!("CARGO_PKG_VERSION"));
-            info.author = Text::new("burhan522");
+            info.author = Text::new("SilentProvider244");
         }
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         let game = Game::new(Box::new(Vise { host, maker: maker::Maker::new(shared.host), tuner: tuner::Tuner::new(shared.host) }));

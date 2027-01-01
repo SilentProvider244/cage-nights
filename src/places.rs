@@ -1,4 +1,4 @@
-//! Made by tools/make_places.py from the six places burhan522 picked and measured in the game.
+//! Made by tools/make_places.py from the six places SilentProvider244 picked and measured in the game.
 use crate::logic::ring::V3;
 
 pub struct Place {

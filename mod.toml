@@ -1,7 +1,7 @@
 name = "Cage Nights"
 version = "1.6.1"
 abi = "1.6"
-author = "burhan522"
+author = "SilentProvider244"
 description = "Illegal cage fights after dark: six cages, 22 fighters who never shut up, bets, survival and a belt."
 library = "libcage_nights.so"
 requires = ["vise"]
