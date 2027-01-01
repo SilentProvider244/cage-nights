@@ -1794,7 +1794,7 @@ impl Stage {
     /// Beside the two while they box, between them when one is down.
     fn referee_steps(&mut self, game: &mut Game, dt: f32, ring: Ring) {
         if self.four {
-            return;
+            return self.referee_aside(game, dt, ring);
         }
         self.no_blow_at_referee(game);
         self.referee_next -= dt;

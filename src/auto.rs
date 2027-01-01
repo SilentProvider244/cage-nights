@@ -1,0 +1,252 @@
+//! Only in the test build (`--features auto`), never in a release: plays what a player would do at the cage, step by step
+//! from a plan, and writes down how it went. It presses the same buttons and goes through the same menus.
+use super::*;
+use crate::game::Handle;
+
+/// What is to be done, one after the other. Given when it is built: CAGE_PLAN="main four doctor".
+const PLAN: Option<&str> = option_env!("CAGE_PLAN");
+/// So long one of them may take at most.
+const PATIENCE: f32 = 230.0;
+
+pub struct Auto {
+    todo: Vec<&'static str>,
+    now: Option<&'static str>,
+    t: f32,
+    /// Until the next button, the next step, the next punch.
+    button: f32,
+    step: f32,
+    punch: f32,
+    cash: Option<i64>,
+    begun: bool,
+    /// Blows that took something off a bar since the fight began, and how long it goes on.
+    felt: u32,
+    fights: f32,
+    helped: u32,
+    walked: bool,
+    said: bool,
+}
+
+impl Default for Auto {
+    fn default() -> Self {
+        Self {
+            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0,
+            walked: false, said: false,
+        }
+    }
+}
+
+impl Show {
+    fn test(&mut self, text: String) {
+        self.log.push(format!("[TEST] {text}"));
+    }
+
+    pub fn auto(&mut self, dt: f32, input: &mut Input, set: &mut Settings) {
+        let Some(me) = self.game.player() else { return };
+        if self.game.covered() || self.game.loading() || self.held {
+            return;
+        }
+        let mut a = std::mem::take(&mut self.auto);
+        if a.now.is_none() && matches!(self.mode, Mode::Menu(_)) {
+            a.button -= dt;
+            if a.button <= 0.0 {
+                a.button = 1.0;
+                input.presses.push(Press::Back);
+            }
+            self.auto = a;
+            return;
+        }
+        if a.now.is_none() {
+            // Everything happens at a cage that is open.
+            a.now = if self.mode == Mode::Open || self.side { a.todo.pop() } else { None };
+            if let Some(what) = a.now {
+                (a.t, a.begun, a.felt, a.fights, a.helped, a.walked) = (0.0, false, 0, 0.0, 0, false);
+                a.cash = self.game.cash();
+                self.test(format!("Schritt {what}, {:?} in der Tasche, {:?}", a.cash, self.stage.count()));
+                if what == "doctor" {
+                    let body = self.me();
+                    self.career.injure(&body);
+                    self.limp_check = 0.0;
+                }
+            } else if a.todo.is_empty() && !std::mem::replace(&mut a.said, true) {
+                self.test(format!("fertig, {}", self.commands()));
+            }
+            self.auto = a;
+            return;
+        }
+        let what = a.now.unwrap_or("");
+        set.shirt_off = what == "shirt";
+        a.t += dt;
+        a.button -= dt;
+        let busy = !matches!(self.mode, Mode::Open | Mode::Idle) && !self.side;
+        a.begun |= matches!(self.mode, Mode::Fight | Mode::Four | Mode::Raid { .. }) && !self.side;
+        // Over when the cage stands open again, or the money changed hands at the doctor's.
+        let over = if what == "doctor" { self.career.injury(&self.me()) == 0 } else { a.begun && !busy };
+        if over || a.t > PATIENCE {
+            let now = self.game.cash();
+            let result = if over { "OK" } else { "FEHLER, Zeit um" };
+            self.test(format!("{result} {what}: {:.0} s, Geld {:?} -> {now:?}, geschuldet {}, Treffer {}, davon nachgeholfen {}, Ende {:?}, Modus {:?}", a.t, a.cash, self.career.owed, a.felt, a.helped, self.last_end, self.mode));
+            self.game.stop_tasks(me);
+            a.now = None;
+            self.auto = a;
+            return;
+        }
+        if a.button <= 0.0 {
+            let press = self.auto_button(what);
+            if let Some(p) = press {
+                input.presses.push(p);
+                a.button = 0.9;
+            }
+        }
+        if what == "raid" && self.mode == Mode::Fight && self.raid.is_none() && a.fights < 1.0 {
+            (self.raid, self.tonight) = (Some(6.0), 50);
+        }
+        match self.mode {
+            Mode::WalkIn { .. } if !self.side => self.auto_walk(&mut a, me, dt),
+            Mode::Fight | Mode::Four if !self.side => self.auto_fight(&mut a, me, what, dt, input),
+            Mode::Raid { .. } => {
+                a.step -= dt;
+                if a.step <= 0.0 && let (Some(r), Some(at)) = (self.stage.ring, self.game.position(me)) {
+                    a.step = 2.0;
+                    // Through the door first, then away.
+                    let to = if r.inside(at, 0.0) { r.at(r.door, r.inner + 2.0) } else { r.at(r.door, flat(at, r.centre) + 15.0) };
+                    self.game.walk(me, [to[0], to[1], to[2] + 1.0], 3.0, 4000);
+                }
+            }
+            // Back to Crane, out of the cage and around it.
+            Mode::Open | Mode::CallIn { .. } | Mode::WalkIn { .. } | Mode::Intro { .. } | Mode::Fight | Mode::Ready { .. } if self.hud.menu.is_none() && (self.mode == Mode::Open || self.side) => self.auto_back(&mut a, me, dt),
+            _ => {}
+        }
+        self.auto = a;
+    }
+
+    fn auto_back(&mut self, a: &mut Auto, me: Handle, dt: f32) {
+        a.step -= dt;
+        if a.step > 0.0 || self.hud.wants != Wants::Nothing {
+            return;
+        }
+        a.step = 1.2;
+        let (Some(r), Some(at)) = (self.stage.ring, self.game.position(me)) else { return };
+        let Some(goal) = self.stage.crane(&mut self.game).or(self.venue.map(|i| self.places[i].host.0)) else { return };
+        // A step before him, on the side of the cage.
+        let d = flat(goal, r.centre).max(0.1);
+        let goal = [goal[0] + (r.centre[0] - goal[0]) / d * 1.5, goal[1] + (r.centre[1] - goal[1]) / d * 1.5, at[2]];
+        let gate = r.at(r.door, r.inner + 1.8);
+        let to = if r.inside(at, 0.0) {
+            if flat(at, r.at(r.door, r.inner - 1.0)) < 0.9 { gate } else { r.at(r.door, r.inner - 1.0) }
+        } else {
+            let angle = |p: V3| crate::logic::ring::angle(p[1] - r.centre[1], p[0] - r.centre[0]);
+            let off = (angle(goal) - angle(at) + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            if off.abs() < 0.4 { goal } else { r.at(angle(at) + off.clamp(-0.6, 0.6), r.inner + 2.4) }
+        };
+        self.game.walk(me, [to[0], to[1], to[2] + 1.0], 1.6, 3000);
+    }
+
+    fn auto_button(&mut self, what: &str) -> Option<Press> {
+        if let Mode::Menu(page) = self.mode.clone() {
+            self.pick = match page {
+                Page::Main => {
+                    let row = match what {
+                        "four" => Row::Four,
+                        "card" => Row::Card,
+                        "doctor" => Row::Doctor,
+                        "survival" => Row::Survival(false),
+                        _ => Row::Night,
+                    };
+                    self.rows().iter().position(|r| *r == row)?
+                }
+                Page::Late | Page::Next => 1,
+                _ => 0,
+            };
+            return (self.menu_for > 0.6).then_some(Press::Use);
+        }
+        match (self.mode == Mode::Open || self.side, self.hud.wants) {
+            (true, Wants::Both) => Some(Press::Own),
+            (true, Wants::Use) => Some(Press::Use),
+            _ => None,
+        }
+    }
+
+    fn auto_walk(&mut self, a: &mut Auto, me: Handle, dt: f32) {
+        a.step -= dt;
+        let (Some(r), Some(at), Some(way)) = (self.stage.ring, self.game.position(me), self.way()) else { return };
+        if a.step > 0.0 {
+            return;
+        }
+        a.step = 1.5;
+        let (gate, inside) = (r.at(r.door, r.inner + 1.6), r.inside(at, 0.3));
+        let to = match (way, inside) {
+            (true, true) if flat(at, r.centre) < 1.6 => return,
+            (true, true) => r.centre,
+            // Around the fence to the door, then straight in.
+            (true, false) | (false, true) if flat(at, gate) < 1.5 || way && (at[0] - r.centre[0]) * r.door.cos() + (at[1] - r.centre[1]) * r.door.sin() > r.inner && flat(at, gate) < 2.5 => if way { r.at(r.door, r.inner - 1.5) } else { gate },
+            (true, false) => {
+                let here = crate::logic::ring::angle(at[1] - r.centre[1], at[0] - r.centre[0]);
+                let off = (r.door - here + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                if off.abs() < 0.35 { gate } else { r.at(here + off.clamp(-0.6, 0.6), r.inner + 2.2) }
+            }
+            (false, true) => r.at(r.door, r.inner - 0.8),
+            (false, false) => return,
+        };
+        if !std::mem::replace(&mut a.walked, true) {
+            self.test(format!("geht zur Tür, {:.1} m von der Mitte", flat(at, r.centre)));
+        }
+        self.game.walk(me, [to[0], to[1], to[2] + 1.0], 1.6, 3000);
+    }
+
+    fn auto_fight(&mut self, a: &mut Auto, me: Handle, what: &str, dt: f32, input: &mut Input) {
+        if a.fights == 0.0 {
+            a.punch = 1.0;
+            self.test(format!("Kampf läuft, {} Gegner im Käfig", (0..MEN).filter(|s| self.stage.body(*s).is_some()).count()));
+        }
+        a.fights += dt;
+        if self.hud.count.as_ref().is_some_and(|c| c.2.is_some()) {
+            // On the floor: hammers the button like anybody would.
+            a.punch -= dt;
+            if a.punch <= 0.0 {
+                a.punch = 0.14;
+                input.presses.push(Press::Use);
+            }
+            return;
+        }
+        if what == "lose" {
+            return;
+        }
+        a.punch -= dt;
+        a.step -= dt;
+        let Some(at) = self.game.position(me) else { return };
+        let out: Vec<bool> = self.fray.as_ref().map_or(vec![false; MEN], |f| f.m.iter().map(|m| m.out).collect());
+        let mut near: Option<(f32, Handle)> = None;
+        for slot in (0..MEN).filter(|s| !out[*s]) {
+            let Some(h) = self.stage.body(slot).filter(|h| *h != me) else { continue };
+            let Some(p) = self.game.position(h) else { continue };
+            if near.is_none_or(|n| flat(p, at) < n.0) {
+                near = Some((flat(p, at), h));
+            }
+        }
+        let Some((far, foe)) = near else { return };
+        let down = matches!(self.bout.as_ref().map(|b| b.phase), Some(Phase::Count { .. } | Phase::Break(_) | Phase::Reset(_)));
+        if down {
+            return;
+        }
+        if a.step <= 0.0 {
+            a.step = 3.0;
+            self.game.combat(me, foe);
+        }
+        if a.punch > 0.0 || far > 1.7 {
+            return;
+        }
+        a.punch = 0.85;
+        let before = self.bout.as_ref().map(|b| b.c[0].landed).or(self.fray.as_ref().map(|f| f.m[0].landed)).unwrap_or(0);
+        let moves = if self.career.player_moves.is_empty() { self.career.moves.clone() } else { self.career.player_moves.clone() };
+        let taken = !moves.is_empty() && self.game.strike(me, moves[self.rng.below(moves.len())]);
+        a.felt = before;
+        // The body of the player may not take orders. Then the blow is given to the other one, and it is said so.
+        if !taken && a.fights > 10.0 && before <= a.helped {
+            a.helped += 1;
+            if a.helped == 1 {
+                self.test("die Spielfigur nimmt keinen Schlagbefehl an: der Schaden wird direkt gegeben".into());
+            }
+            self.game.nick(foe, me, 10);
+        }
+    }
+}

@@ -87,6 +87,8 @@ struct World {
     clothes: BTreeMap<u32, u32>,
     copies: BTreeMap<u32, (BTreeMap<u32, u32>, f32)>,
     no_copy: bool,
+    /// The test build gives orders to the player as well.
+    led: bool,
     no_phone: bool,
     mission: bool,
     vehicle: bool,
@@ -152,7 +154,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -223,7 +225,7 @@ impl World {
                 }
             }
             let old = t.at;
-            if id != ME && t.limp <= 0.0 && !t.cold {
+            if (id != ME || self.led) && t.limp <= 0.0 && !t.cold {
                 let to = match t.task {
                     Task::Fight(foe) => self.things.get(&foe).map(|f| (f.at, 1.2)),
                     Task::Walk(to, left) => {
@@ -246,7 +248,7 @@ impl World {
                     }
                 }
             }
-            if id != ME {
+            if id != ME || self.led {
                 t.v = [0, 1, 2].map(|i| (t.at[i] - old[i]) / dt);
             }
             self.things.insert(id, t);
@@ -2747,6 +2749,10 @@ fn four_in_the_cage() {
         // Nobody of them looks like another.
         let looks: Vec<u64> = r.w.borrow().things.values().filter(|t| matches!(t.task, Task::Fight(_))).map(|t| t.model).collect();
         assert!(looks.iter().enumerate().all(|(k, l)| !looks[..k].contains(l)), "{looks:?}");
+        // The referee stays in the cage, in a corner of his own.
+        r.run(4.0);
+        let (ring, who) = (r.show.ring().unwrap(), r.w.borrow().things.values().find(|t| REFEREES.contains(&t.model)).map(|t| t.at));
+        assert!(who.is_some_and(|p| ring.inside(p, 0.0) && flat(p, ring.centre) > 2.0), "{who:?}");
         r.until("the end", 300.0, |s| !s.fighting());
         let log = r.show.log.join("\n");
         let mine = log.contains("four settled: Some(0)");
@@ -2851,4 +2857,26 @@ fn the_evening_can_be_made_to_measure() {
     assert!(r.show.hud.menu.as_ref().is_some_and(|m| m.title == "Fight 1 of 4"), "{:?}", r.show.hud.menu);
     r.w.borrow_mut().me().at[0] += 900.0;
     r.clean("measure");
+}
+
+/// The test build finds its way through everything it is told to do.
+#[cfg(feature = "auto")]
+#[test]
+fn it_plays_by_itself() {
+    let mut r = Rig::new("auto");
+    r.w.borrow_mut().led = true;
+    (r.stays, r.fights) = (true, false);
+    at_crane(&mut r, 0);
+    for _ in 0..(1400.0 / DT) as u32 {
+        let (mut input, mut set) = (Input::default(), r.set);
+        r.show.auto(DT, &mut input, &mut set);
+        r.set.shirt_off = set.shirt_off;
+        r.input(input);
+        if r.show.log.iter().any(|l| l.starts_with("[TEST] fertig")) {
+            break;
+        }
+    }
+    let told: Vec<_> = r.show.log.iter().filter(|l| l.starts_with("[TEST]")).collect();
+    println!("{told:#?}");
+    assert!(told.iter().any(|l| l.contains("fertig")) && !told.iter().any(|l| l.contains("FEHLER")));
 }

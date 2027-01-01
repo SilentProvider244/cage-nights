@@ -420,6 +420,8 @@ pub struct Show {
     hero: String,
     shirt: crate::shirt::Shirt,
     shirt_asked: bool,
+    #[cfg(feature = "auto")]
+    auto: auto::Auto,
 }
 
 /// A place of the player's own, in the shape of the others. There are at most a handful of them in a session.
@@ -458,6 +460,8 @@ impl Show {
             rng: Rng::new(seed), mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
             shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: Vec::new(), places, pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
             banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
+            #[cfg(feature = "auto")]
+            auto: Default::default(),
         }
     }
 
@@ -3249,3 +3253,7 @@ impl Show {
         }
     }
 }
+
+#[cfg(feature = "auto")]
+#[path = "auto.rs"]
+mod auto;

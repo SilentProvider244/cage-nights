@@ -3,22 +3,29 @@ use super::*;
 use crate::logic::fray::FrayLook;
 
 impl Stage {
-    /// From now on there are four, or two again. The referee has no business among four and waits outside.
+    /// From now on there are four, or two again.
     pub fn for_four(&mut self, game: &mut Game, on: bool) {
-        if self.four == on {
-            return;
-        }
-        self.four = on;
-        if let (Some(h), Some(ring)) = (self.referee, self.ring) {
-            let to = if on { ring.at(ring.door + 0.42, POST + 1.0) } else { ring.at(ring.door + std::f32::consts::FRAC_PI_2, ring.inner - 0.7) };
-            // The fence is in the way of every path: nobody looks at him in this moment, the door is open and people come in.
-            game.stop_now(h);
-            game.place(h, standing(to), heading(to, ring.centre));
-            game.scenario(h, "stand_armscrossed");
-            if !on {
+        if std::mem::replace(&mut self.four, on) != on {
+            self.referee_next = 0.0;
+            if let Some(h) = self.referee {
                 game.stop_tasks(h);
             }
-            self.referee_next = 1.0;
+        }
+    }
+
+    /// Among four the referee has no room to walk about: he goes to the one corner nobody came from and stays in it.
+    pub(super) fn referee_aside(&mut self, game: &mut Game, dt: f32, ring: Ring) {
+        self.referee_next -= dt;
+        if self.referee_next > 0.0 {
+            return;
+        }
+        self.referee_next = 1.2;
+        let Some((h, at)) = self.referee.and_then(|h| game.position(h).map(|at| (h, at))) else { return };
+        let to = ring.at(ring.door + std::f32::consts::FRAC_PI_4, ring.inner - 0.45);
+        if flat(at, to) > 0.5 {
+            game.walk(h, standing(to), 1.6, 3000);
+        } else {
+            game.face(h, standing(ring.centre), 1200);
         }
     }
 

@@ -15,6 +15,10 @@ vise-bridge = { path = "crates/vise-bridge" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[features]
+# The test build that plays by itself. Never in a release.
+auto = []
+
 [profile.release]
 strip = true
 

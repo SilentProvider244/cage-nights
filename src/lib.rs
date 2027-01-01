@@ -235,9 +235,13 @@ impl Shared {
         }
         let mut show = lock(&self.show);
         let Some(show) = show.as_mut() else { return };
-        let input = std::mem::take(&mut *lock(&self.input));
-        let set = self.settings();
-        let run = catch_unwind(AssertUnwindSafe(|| show.0.tick(dt as f32, &input, &set)));
+        #[cfg_attr(not(feature = "auto"), allow(unused_mut))]
+        let (mut input, mut set) = (std::mem::take(&mut *lock(&self.input)), self.settings());
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(feature = "auto")]
+            show.0.auto(dt as f32, &mut input, &mut set);
+            show.0.tick(dt as f32, &input, &set)
+        }));
         if run.is_err() {
             // Something unforeseen: give everything back and stay quiet until the next start.
             self.off.store(true, Ordering::Relaxed);
