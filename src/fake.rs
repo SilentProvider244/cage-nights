@@ -87,6 +87,7 @@ struct World {
     clothes: BTreeMap<u32, u32>,
     copies: BTreeMap<u32, (BTreeMap<u32, u32>, f32)>,
     no_copy: bool,
+    cars: BTreeSet<u64>,
     /// The test build gives orders to the player as well.
     led: bool,
     no_phone: bool,
@@ -154,7 +155,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -406,7 +407,8 @@ impl Backend for Fake {
             return one(0);
         }
         if is(&c::IS_MODEL_VALID) {
-            let known = CROWD.contains(&a[0]) || crate::logic::roster::is_look(a[0]) || a[0] == HOST || DOCTORS.contains(&a[0]) || REFEREES.contains(&a[0]) || BOARDS.contains(&a[0]) && !w.no_panels || PLACES.iter().any(|p| p.things.iter().any(|t| t.0 == a[0]));
+            let cars = [0xAC66DA55BED1EB5F, 0xE10EC77986103679, 0x81BDC927EE9C8D03, 0x4A107770FE63D53A];
+            let known = cars.contains(&a[0]) || CROWD.contains(&a[0]) || crate::logic::roster::is_look(a[0]) || a[0] == HOST || DOCTORS.contains(&a[0]) || REFEREES.contains(&a[0]) || BOARDS.contains(&a[0]) && !w.no_panels || PLACES.iter().any(|p| p.things.iter().any(|t| t.0 == a[0]));
             return one(known as u64);
         }
         if is(&c::REQUEST_MODEL) { if !w.missing.contains(&a[0]) { w.requested.insert(a[0], 1); } return one(0); }
@@ -456,6 +458,30 @@ impl Backend for Fake {
             w.minute += a[1] as i32;
             w.hour = (w.hour + w.minute / 60) % 24;
             w.minute %= 60;
+            return one(0);
+        }
+        if is(&c::VISE_CREATE_VEHICLE_TRACKED) {
+            if w.requested.get(&a[0]).is_none_or(|n| *n == 0) { w.bad("car without its model".into()); }
+            w.next += 1;
+            let (id, t) = (w.next, World::thing(a[0], true, v3(a[1], a[2]), fl(a[3])));
+            let due = w.clock + 0.5;
+            w.tickets.insert(id, (due, t));
+            return one(id);
+        }
+        if is(&c::VISE_CREATE_RESULT) {
+            let Some((due, t)) = w.tickets.get(&a[0]).cloned() else { w.bad("no such car".into()); return one(0) };
+            if due > w.clock { return one(1); }
+            w.next += 1;
+            let id = w.next;
+            w.cars.insert(id);
+            w.things.insert(id, t);
+            return Some([2, id, 0, 0]);
+        }
+        if is(&c::VISE_CREATE_RELEASE) { w.tickets.remove(&a[0]); return one(1); }
+        if is(&c::DELETE_VEHICLE) {
+            let id = unsafe { read::<u64>(a[0], 0) };
+            if !w.cars.remove(&id) { w.bad("deleted a car of somebody else".into()); }
+            w.things.remove(&id);
             return one(0);
         }
         if is(&c::REQUEST_OUTFIT_COLLECTION) {
@@ -759,7 +785,7 @@ impl Rig {
         let sound = Arc::new(Sound::start(None, Path::new("/nowhere")));
         let mut show = Show::new(Game::new(Box::new(Fake(w.clone()))), sound, dir.clone(), seed);
         show.in_view = crate::show::SETTLED;
-        Self { w, show, set: Settings { raids: false, camera: false, ..Settings::default() }, dir, t: 0.0, next_punch: 0.0, fights: true, gets_up: true, stays: false, hammers: false, pace: 1.35 }
+        Self { w, show, set: Settings { raids: false, camera: false, cars: false, ..Settings::default() }, dir, t: 0.0, next_punch: 0.0, fights: true, gets_up: true, stays: false, hammers: false, pace: 1.35 }
     }
 
     fn step(&mut self, presses: &[Press]) {
@@ -2879,4 +2905,25 @@ fn it_plays_by_itself() {
     let told: Vec<_> = r.show.log.iter().filter(|l| l.starts_with("[TEST]")).collect();
     println!("{told:#?}");
     assert!(told.iter().any(|l| l.contains("fertig")) && !told.iter().any(|l| l.contains("FEHLER")));
+}
+
+/// Cars come where there is room, and go with the cage, also when it goes before they are there.
+#[test]
+fn cars_come_and_go() {
+    for (k, stay) in [0.3, 1.5, 20.0].into_iter().enumerate() {
+        let mut r = Rig::new(&format!("cars{k}"));
+        r.set.cars = true;
+        at_crane(&mut r, 1);
+        r.until("the cage", 20.0, |s| s.busy());
+        r.run(stay);
+        if stay > 10.0 {
+            let w = r.w.borrow();
+            let far: Vec<f32> = w.cars.iter().map(|c| flat(w.things[c].at, PLACES[1].at)).collect();
+            assert!(!far.is_empty() && far.iter().all(|d| *d > 10.0), "{far:?}\n{}", r.show.log.join("\n"));
+            assert!(w.cars.iter().all(|c| w.things[c].frozen));
+        }
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.clean("cars");
+        assert!(r.w.borrow().cars.is_empty() && r.w.borrow().tickets.is_empty());
+    }
 }

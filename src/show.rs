@@ -88,6 +88,8 @@ pub struct Settings {
     pub shirt_off: bool,
     /// Fewer people around the cage.
     pub small_crowd: bool,
+    /// Two cars with their lights on it.
+    pub cars: bool,
     /// Bouts of others before one's own on a full card.
     pub before: u32,
     /// How hard fighters hit, 1.0 is normal.
@@ -97,7 +99,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { any_hour: false, voices: true, subtitles: true, texts: true, camera: true, raids: true, limp: true, shirt_off: false, small_crowd: false, before: BEFORE_YOU, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
+        Self { any_hour: false, voices: true, subtitles: true, texts: true, camera: true, raids: true, limp: true, shirt_off: false, small_crowd: false, cars: true, before: BEFORE_YOU, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
     }
 }
 
@@ -633,6 +635,7 @@ impl Show {
         self.time += dt as f64;
         self.set = *set;
         self.stage.small = set.small_crowd;
+        self.stage.parking = set.cars;
         self.talk.fighters_on = set.voices;
         self.sound.alive();
         self.sound.mix(|m| m.levels = set.levels);

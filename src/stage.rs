@@ -280,6 +280,9 @@ pub struct Stage {
     pub live: bool,
     /// Fewer people come to watch.
     pub small: bool,
+    /// Cars park at the cage.
+    pub parking: bool,
+    cars: crate::cars::Cars,
     /// Somebody is near enough to see the light.
     pub lit: bool,
     /// The place has lamps of its own.
@@ -625,7 +628,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -735,6 +738,12 @@ impl Stage {
             let model = faces[self.rng.below(faces.len())];
             self.want(game, model);
             self.jobs.push_back(job(What::Watcher, model, standing(at), heading(at, centre)));
+        }
+        if self.parking {
+            let mut taken: Vec<V3> = place.map_or(Vec::new(), |p| p.things.iter().map(|t| t.1).chain([p.host.0]).collect());
+            taken.extend(doctor_at);
+            let pick = self.rng.below(4);
+            self.cars.plan(game, ring, &taken, pick);
         }
         for (model, at, heading) in place.map_or(&[][..], |p| p.things) {
             self.want(game, *model);
@@ -984,6 +993,7 @@ impl Stage {
 
     /// Removes people and panels that appear after nobody wants them any more. Runs without a cage as well.
     pub fn sweep(&mut self, game: &mut Game, dt: f32) {
+        self.cars.sweep(game, dt);
         let mut late = std::mem::take(&mut self.late);
         late.retain_mut(|j| {
             j.t += dt;
@@ -1582,6 +1592,8 @@ impl Stage {
         if self.panic.is_some() {
             self.flee(game, dt);
         }
+        self.cars.work(game, dt);
+        self.notes.append(&mut self.cars.notes);
         self.people(game, dt);
         self.film(game, dt);
         if let (Some(ring), Some(g)) = (self.ring, self.gate.as_mut())
@@ -2030,6 +2042,7 @@ impl Stage {
             game.delete_ped(h);
             self.removed += 1;
         }
+        self.cars.away(game);
         for h in self.fence.drain(..) {
             game.delete_object(h);
             self.removed += 1;

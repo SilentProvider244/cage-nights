@@ -381,6 +381,42 @@ impl Game {
         self.call(&c::VISE_CREATE_OBJECT, &[model, xy(at), f(at[2]), 0]).is_some_and(|r| r[0] as i32 == 1)
     }
 
+    /// Orders a car. Gives back the number it can be asked for with.
+    pub fn order_vehicle(&mut self, model: u64, at: V3, heading: f32) -> Option<u64> {
+        if model == 0 || !sane(at) {
+            self.no(&c::VISE_CREATE_VEHICLE_TRACKED);
+            return None;
+        }
+        self.call(&c::VISE_CREATE_VEHICLE_TRACKED, &[model, xy(at), f(at[2]), f(angle(heading))]).map(|r| r[0] as u32 as u64).filter(|id| *id != 0)
+    }
+
+    /// What became of it. An answer other than waiting can be had once.
+    pub fn vehicle(&mut self, id: u64) -> Made {
+        let Some(r) = self.call(&c::VISE_CREATE_RESULT, &[id]) else { return Made::Wait };
+        let made = match r[0] as i32 {
+            1 => return Made::Wait,
+            2 => Handle([r[1], r[2]]).some().map_or(Made::Lost, Made::Here),
+            _ => Made::Lost,
+        };
+        self.call(&c::VISE_CREATE_RELEASE, &[id]);
+        made
+    }
+
+    /// Stands there with the lights on, and nobody drives off with it.
+    pub fn parked(&mut self, h: Handle) {
+        let [a, b] = h.0;
+        self.call(&c::SET_VEHICLE_ENGINE_ON, &[a, b, 1, 1, 0]);
+        self.call(&c::SET_VEHICLE_LIGHTS, &[a, b, 2]);
+        self.call(&c::SET_VEHICLE_DOORS_LOCKED, &[a, b, 2]);
+    }
+
+    pub fn delete_vehicle(&mut self, h: Handle) {
+        let mut b = Out::new();
+        b.handle(0, h);
+        let p = b.ptr();
+        self.call(&c::DELETE_VEHICLE, &[p]);
+    }
+
     /// The object itself comes back, however far away it stands.
     pub fn order_object(&mut self, model: u64, at: V3) -> Order {
         if model == 0 || !sane(at) {

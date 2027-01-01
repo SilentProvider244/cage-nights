@@ -2,6 +2,7 @@
 //!
 //! PengVIn loads this library, VISE calls it once per script tick. People, fences and money can only be ordered from
 //! there, so the whole evening runs in that tick. The screen and the keys live on other threads and meet it in `Shared`.
+mod cars;
 pub mod commands;
 pub mod files;
 pub mod game;
@@ -156,6 +157,7 @@ struct Ids {
     limp: Option<ConfigId>,
     shirt_off: Option<ConfigId>,
     crowd_size: Option<ConfigId>,
+    cars: Option<ConfigId>,
     before: Option<ConfigId>,
     punch: Option<ConfigId>,
     voice: Option<ConfigId>,
@@ -216,6 +218,7 @@ impl Shared {
             raids: on(ids.raids, d.raids),
             limp: on(ids.limp, d.limp),
             shirt_off: on(ids.shirt_off, d.shirt_off),
+            cars: on(ids.cars, d.cars),
             small_crowd: ids.crowd_size.is_some_and(|i| self.config.get_choice(i) == 0),
             before: ids.before.map_or(d.before, |i| self.config.get_int(i).clamp(1, 3) as u32),
             hurt: ids.punch.map_or(1.0, |i| [0.65, 1.0, 1.35][self.config.get_choice(i).min(2) as usize]),
@@ -440,6 +443,7 @@ impl NativeMod for CageNights {
             limp: c.register_bool("limp", &own("Limp when hurt"), &own("After a knockout, until you sleep or pay the doctor."), true, None, 0),
             shirt_off: c.register_bool("shirt_off", &own("Shirt off"), &own("Jason fights without a top. Off by default: other clothing mods may mind."), false, None, 0),
             crowd_size: c.register_choice("crowd_size", &own("People around the cage"), &own("Half of them are easier on the frame rate."), &[&own("Half"), &own("All")], 1, None, 0),
+            cars: c.register_bool("cars", &own("Cars at the cage"), &own("Two parked cars light it up, where there is room."), true, None, 0),
             before: c.register_int("before", &own("Fights before yours"), &own("How many others box first on a full card."), 2, 1, 3, 1, None, 0),
             voice: level("volume_voices", &own("Voices"), &own("Volume of fighters and announcer."), 100),
             crowd: level("volume_crowd", &own("Crowd"), &own("Volume of the crowd."), 60),
