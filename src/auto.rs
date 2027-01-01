@@ -80,7 +80,8 @@ impl Show {
                 // Comes with a gun in the hand: the mod has to put it away.
                 if what == "main" {
                     self.game.draw_gun(me, 0x78F7_8BAD);
-                    self.test(format!("kommt bewaffnet: {}", self.game.armed(me)));
+                    let armed = self.game.armed(me);
+                    self.test(format!("kommt bewaffnet: {armed}"));
                 }
                 if what == "doctor" {
                     let body = self.me();
