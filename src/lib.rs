@@ -254,7 +254,7 @@ impl Shared {
             self.host.log(LogLevel::Error, "an error in the evening, everything is taken down and the mod stops");
             let _ = catch_unwind(AssertUnwindSafe(|| show.0.close()));
             show.0.hud = Hud::default();
-            self.host.toast(&own("Cage Nights stopped. Your money goes back, see its log."), 6000);
+            self.host.toast(&own("Cage Nights stopped. Your money goes back."), 6000);
         }
         if show.0.boxing() {
             record::keep_clean();
@@ -480,7 +480,7 @@ impl NativeMod for CageNights {
         *waited += dt;
         if before < 45.0 && *waited >= 45.0 {
             self.shared.host.log(LogLevel::Error, "no script tick from VISE after 45 s");
-            self.shared.host.toast(&own("Cage Nights needs VISE and got no answer from it."), 8000);
+            self.shared.host.toast(&own("Cage Nights needs VISE and got no answer."), 8000);
         }
     }
 

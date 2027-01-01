@@ -162,6 +162,22 @@ mod tests {
         s.split('{').skip(1).map(|p| p.split('}').next().unwrap()).collect()
     }
 
+    /// PengVIn's own notices are one line, cut off after about fifty letters.
+    #[test]
+    fn notices_fit_on_their_line() {
+        let source = include_str!("lib.rs");
+        let all: Vec<&str> = source.match_indices("toast(&own(\"").map(|(at, m)| source[at + m.len()..].split('"').next().unwrap()).collect();
+        assert_eq!(all.len(), 2);
+        for text in all {
+            for i in 0..NAMES.len() {
+                set(i);
+                let shown = crate::hud::bare(t(text));
+                assert!(shown.len() <= 46 && shown.is_ascii(), "{shown}");
+            }
+        }
+        set(0);
+    }
+
     #[test]
     fn the_language_of_the_game() {
         // As the real game answers when it is German.
