@@ -853,7 +853,8 @@ impl Bout {
             c.waiting = None;
             c.refused += 1;
             c.dry += 1;
-            c.next = if pressed { 0.1 } else { 0.5 };
+            // Every order breaks off what they were about to do by themselves.
+            c.next = if pressed { 0.1 } else { 1.5 };
         }
         let stale = c.dry >= 3 && c.dry.is_multiple_of(3) || c.since_swing > 6.0;
         let hangs = c.swing.is_some_and(|w| w.hangs());

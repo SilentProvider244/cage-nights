@@ -23,6 +23,10 @@ pub struct Auto {
     fights: f32,
     helped: u32,
     dry: f32,
+    drawn: u32,
+    /// Which button hits, and whether the game showed a blow for it.
+    key: usize,
+    hits: [u32; 3],
     walked: bool,
     said: bool,
     /// Where level ground was looked for last, what is still to be tried there, and the best so far.
@@ -34,7 +38,7 @@ pub struct Auto {
 impl Default for Auto {
     fn default() -> Self {
         Self {
-            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0,
+            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, key: 0, hits: [0; 3],
             walked: false, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
@@ -77,12 +81,7 @@ impl Show {
                 }
                 a.cash = self.game.cash();
                 self.test(format!("Schritt {what}, {:?} in der Tasche, {:?}", a.cash, self.stage.count()));
-                // Comes with a gun in the hand: the mod has to put it away.
-                if what == "main" {
-                    self.game.draw_gun(me, 0x78F7_8BAD);
-                    let armed = self.game.armed(me);
-                    self.test(format!("kommt bewaffnet: {armed}"));
-                }
+                (a.step, a.drawn) = (0.0, 0);
                 if what == "doctor" {
                     let body = self.me();
                     self.career.injure(&body);
@@ -100,6 +99,15 @@ impl Show {
         a.t += dt;
         a.button -= dt;
         let busy = !matches!(self.mode, Mode::Open | Mode::Idle) && !self.side;
+        if what == "gun" || what == "blood" {
+            let over = if what == "gun" { self.auto_gun(&mut a, me, dt) } else { self.auto_blood(&mut a, me, dt) };
+            if over {
+                self.game.stop_tasks(me);
+                a.now = None;
+            }
+            self.auto = a;
+            return;
+        }
         a.begun |= matches!(self.mode, Mode::Fight | Mode::Four | Mode::Raid { .. }) && !self.side;
         // Over when the cage stands open again, or the money changed hands at the doctor's.
         let over = if what == "doctor" { self.career.injury(&self.me()) == 0 } else { a.begun && !busy };
@@ -223,6 +231,46 @@ impl Show {
         }
     }
 
+    /// Draws the best gun there is, three times. The mod has to take it away again every time.
+    fn auto_gun(&mut self, a: &mut Auto, me: Handle, dt: f32) -> bool {
+        let armed = self.game.armed(me);
+        a.drawn += armed as u32;
+        a.step -= dt;
+        if a.step <= 0.0 && a.t < 10.0 {
+            a.step = 4.0;
+            let gun = self.game.best_gun(me);
+            self.game.draw_gun(me, gun);
+            self.test(format!("zieht {gun:08X}, vorher {} Bilder bewaffnet", a.drawn));
+        }
+        if a.t < 14.0 {
+            return false;
+        }
+        self.test(format!("{} gun: {} Bilder bewaffnet gesehen, am Ende bewaffnet {armed}", if a.drawn == 0 { "OFFEN, nie bewaffnet," } else if armed { "FEHLER" } else { "OK" }, a.drawn));
+        true
+    }
+
+    /// All the blood there is, for the pictures, and then clean again.
+    fn auto_blood(&mut self, a: &mut Auto, me: Handle, dt: f32) -> bool {
+        a.step -= dt;
+        if a.step <= 0.0 && a.t < 16.0 {
+            a.step = 4.0;
+            self.game.bleed(me, 1.0, 1.0);
+            self.game.sweat(me, 1.0);
+            let red = self.game.bloody(me);
+            self.test(format!("Blut voll, {:.0} s: blutig {red}", a.t));
+        }
+        if a.t > 17.0 && a.drawn == 0 {
+            a.drawn = 1;
+            self.game.wash(me);
+        }
+        if a.t < 20.0 {
+            return false;
+        }
+        let red = self.game.bloody(me);
+        self.test(format!("OK blood: gewaschen, blutig {red}"));
+        true
+    }
+
     fn auto_button(&mut self, what: &str) -> Option<Press> {
         if let Mode::Menu(page) = self.mode.clone() {
             self.pick = match page {
@@ -315,7 +363,7 @@ impl Show {
         }
         if (a.fights / 5.0) as u32 != ((a.fights - dt) / 5.0) as u32 {
             let armed = self.game.armed(me);
-            self.test(format!("Abstand {far:.1} m, bewaffnet {armed}, hingeschickt {}", self.stage.went_in));
+            self.test(format!("Abstand {far:.1} m, bewaffnet {armed}, hingeschickt {}, Schläge je Taste {:?}", self.stage.went_in, a.hits));
         }
         // Only stands there at first: the other one has to come.
         if what == "main" && a.fights < 20.0 {
@@ -335,12 +383,14 @@ impl Show {
             self.game.stop_tasks(me);
         }
         if a.punch > 0.45 {
-            self.game.press("INPUT_MELEE_ATTACK");
+            self.game.press(["INPUT_MELEE_ATTACK", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_ATTACK"][a.key]);
         }
         if a.punch > 0.0 {
             return;
         }
         a.punch = 0.6;
+        a.hits[a.key] += self.game.melee(me).0 as u32;
+        a.key = (a.key + 1) % 3;
         let before = self.bout.as_ref().map(|b| b.c[0].landed).or(self.fray.as_ref().map(|f| f.m[0].landed)).unwrap_or(0);
         a.dry = if before > a.felt { 0.0 } else { a.dry + 0.6 };
         a.felt = before;
@@ -348,7 +398,7 @@ impl Show {
         if a.dry > 12.0 || a.helped > 0 {
             a.helped += 1;
             if a.helped == 1 {
-                self.test("eigene Treffer kommen nicht an (Taste gedrückt): der Schaden wird direkt gegeben".into());
+                self.test("eigene Treffer kommen nicht an: der Schaden wird direkt gegeben".into());
             }
             self.game.nick(foe, me, 10);
         }

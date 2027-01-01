@@ -120,9 +120,9 @@ impl Stage {
         if p.down > 0.0 || p.rise.is_some() {
             return;
         }
-        (p.still, p.sent) = (0.0, None);
+        (p.still, p.sent, p.calm) = (0.0, None, CALM);
         game.go_for_it(h);
-        game.combat(h, foe);
+        if game.in_melee(h) { game.combat(h, foe) } else { game.into_melee(h, foe, 0) }
     }
 
     pub fn strike_at(&mut self, game: &mut Game, i: usize, foe: usize, moves: &[u32]) {
@@ -140,9 +140,8 @@ impl Stage {
                 }
             }
         }
-        if let Some(p) = self.one_of_four(i) {
-            p.sent = Some((0, 0.0));
-        }
+        let Some(p) = self.one_of_four(i).filter(|p| p.calm <= 0.0) else { return };
+        (p.sent, p.calm) = (Some((0, 0.0)), CALM);
         game.into_melee(h, foe, 0);
         self.ways[0].0 += 1;
     }

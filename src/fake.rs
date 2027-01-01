@@ -447,6 +447,8 @@ impl Backend for Fake {
         }
         #[cfg(feature = "auto")]
         if is(&c::SET_CONTROL_VALUE) { return one(1); }
+        #[cfg(feature = "auto")]
+        if is(&c::GET_BEST_PED_WEAPON) { return one(0x78F7_8BAD); }
         if is(&c::IS_POINT_ON_ROAD) { return one(0); }
         if is(&c::VISE_CREATE_PED) || is(&c::VISE_CREATE_OBJECT) {
             let object = is(&c::VISE_CREATE_OBJECT);
@@ -2844,8 +2846,8 @@ fn four_in_the_cage() {
         assert!(who.is_some_and(|p| ring.inside(p, 0.0) && flat(p, ring.centre) > 2.0), "{who:?}");
         r.until("the end", 300.0, |s| !s.fighting());
         let log = r.show.log.join("\n");
-        let mine = log.contains("four settled: Some(0)");
-        assert!(mine || log.contains("four settled: Some("), "{log}");
+        let mine = log.contains("four settled: the player wins");
+        assert!(mine || log.contains(" wins, each 100, paid to the player 0"), "{log}");
         (won, lost) = (won + mine as u32, lost + !mine as u32);
         r.run(6.0);
         assert_eq!(r.w.borrow().cash, if mine { cash + 300 } else { cash - 100 }, "{log}");

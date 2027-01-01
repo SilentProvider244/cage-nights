@@ -30,8 +30,9 @@ impl Cars {
     pub fn plan(&mut self, game: &mut Game, ring: Ring, taken: &[V3], pick: usize) {
         for (k, side) in [2.0f32, -2.0].into_iter().enumerate() {
             // A little further round when something is in the way.
-            let spot = [0.0, 0.3, -0.3, 0.6].into_iter().map(|d| side + d * side.signum()).find_map(|a| {
-                let at = ring.at(ring.door + a, OUT);
+            let spot = [0.0, 0.3, -0.3, 0.6, -0.6, 0.9].into_iter().flat_map(|d| [0.0, 2.0].map(|o| (d, o))).find_map(|(d, further)| {
+                let a = side + d * side.signum();
+                let at = ring.at(ring.door + a, OUT + further);
                 let turn = heading(at, ring.centre);
                 let (s, c) = turn.sin_cos();
                 let mut z = at[2];
@@ -53,9 +54,7 @@ impl Cars {
                 self.all.push(Car::Wanted(MODELS[(pick + k) % MODELS.len()], at, turn));
             }
         }
-        if !self.all.is_empty() {
-            self.notes.push(format!("cars: room for {}", self.all.len()));
-        }
+        self.notes.push(format!("cars: room for {}", self.all.len()));
     }
 
     pub fn work(&mut self, game: &mut Game, dt: f32) {

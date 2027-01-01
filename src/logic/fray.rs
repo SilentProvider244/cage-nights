@@ -205,7 +205,7 @@ impl Fray {
             v.stun = 0.3;
         }
         // Somebody else is hitting them: that one gets the attention, most of the time.
-        let turns = v.style.is_some() && v.foe != Some(by) && self.rng.chance(0.6);
+        let turns = v.style.is_some() && v.foe != Some(by) && v.since_task > 3.0 && self.rng.chance(0.5);
         out.push(News::Hit { on, by, took, hard, by_game });
         if self.m[on].hp <= 0.0 {
             self.m[on].out = true;
@@ -213,7 +213,7 @@ impl Fray {
             self.m[by].beat += 1;
             out.push(News::Out(on, by));
         } else if turns {
-            self.m[on].look_round = 5.0;
+            self.m[on].look_round = 9.0;
             self.go_for(on, by, out);
         }
     }
@@ -319,7 +319,7 @@ impl Fray {
         m.since_task += dt;
         let lost = m.foe.is_none_or(|f| self.m[f].out);
         if lost || self.m[i].look_round <= 0.0 && self.m[i].swing.is_none() {
-            self.m[i].look_round = self.rng.range(6.0, 11.0);
+            self.m[i].look_round = self.rng.range(10.0, 16.0);
             // The nearest, but rather somebody who has nobody else on them.
             let mut best = (f32::MAX, None);
             for j in (0..MEN).filter(|j| *j != i && !self.m[*j].out) {
@@ -342,10 +342,10 @@ impl Fray {
         }
         if m.waiting.is_some_and(|t| t > UNHEARD) {
             m.waiting = None;
-            m.next = 0.4;
+            m.next = 1.5;
         }
         // Has not thrown anything for long: told again whom to fight.
-        if m.since_swing > 6.0 && m.since_task > 4.0 {
+        if m.since_swing > 7.0 && m.since_task > 7.0 {
             self.go_for(i, foe, out);
             return;
         }

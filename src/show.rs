@@ -3071,7 +3071,9 @@ impl Show {
                 }
             }
         };
-        self.log.push(format!("four settled: {winner:?}, each {each}, {beaten} beaten by the player"));
+        let won = winner.map_or("nobody".to_owned(), |w| if w == 0 { "the player".into() } else { fighters()[who[w.clamp(1, 3) - 1]].name.clone() });
+        self.log.push(format!("four settled: {won} wins, each {each}, paid to the player {}, {beaten} beaten by the player", if mine { pot } else { 0 }));
+        self.last_end = None;
         self.stage.cheer(&mut self.game, true);
         self.banner(title, small, 6.0);
         self.mode = Mode::After { t: 6.5, next: None };
