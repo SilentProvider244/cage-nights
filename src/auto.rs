@@ -168,7 +168,8 @@ impl Show {
             }
             // The near ones first.
             a.spots.sort_by(|p, q| flat(*q, at).total_cmp(&flat(*p, at)));
-            self.test(format!("Messung bei {:.1} {:.1} {:.1}, drinnen {}", at[0], at[1], at[2], self.game.indoors(me)));
+            let inside = self.game.indoors(me);
+            self.test(format!("Messung bei {:.1} {:.1} {:.1}, drinnen {inside}", at[0], at[1], at[2]));
             return;
         }
         a.step -= dt;
