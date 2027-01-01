@@ -103,6 +103,7 @@ pub const IS_VEHICLE_ON_ALL_WHEELS: Cmd = Cmd { name: "VEHICLE::IS_VEHICLE_ON_AL
 pub const GET_BEST_PED_WEAPON: Cmd = Cmd { name: "WEAPON::GET_BEST_PED_WEAPON", hash: 0x7477751D7B7C1671, cells: 4 };
 #[cfg(feature = "auto")]
 pub const SET_CONTROL_VALUE: Cmd = Cmd { name: "PAD::SET_CONTROL_VALUE_NEXT_FRAME", hash: 0x045C4FA1175DA798, cells: 3 };
+pub const GET_CURRENT_LANGUAGE: Cmd = Cmd { name: "LOCALIZATION::GET_CURRENT_LANGUAGE", hash: 0x397CA033246E825A, cells: 0 };
 pub const VISE_PHONE_NOTIFY: Cmd = Cmd { name: "VISE::_PHONE_NOTIFY", hash: 0x5649534550484E31, cells: 7 };
 pub const VISE_IS_MISSION_ACTIVE: Cmd = Cmd { name: "VISE::_IS_MISSION_ACTIVE", hash: 0x5649534553544F02, cells: 0 };
 pub const SET_ENTITY_VISIBLE: Cmd = Cmd { name: "ENTITY::SET_ENTITY_VISIBLE", hash: 0x37B27ED0E86B4B03, cells: 3 };
@@ -266,6 +267,7 @@ pub const ALL: &[&Cmd] = &[
     &GET_BEST_PED_WEAPON,
     #[cfg(feature = "auto")]
     &SET_CONTROL_VALUE,
+    &GET_CURRENT_LANGUAGE,
     &VISE_PHONE_NOTIFY,
     &VISE_IS_MISSION_ACTIVE,
     &SET_ENTITY_VISIBLE,

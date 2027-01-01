@@ -205,7 +205,7 @@ impl Shared {
     fn settings(&self) -> Settings {
         let ids = *lock(&self.ids);
         if let Some(i) = ids.language {
-            lang::set(self.config.get_choice(i) as usize);
+            lang::choose(self.config.get_choice(i) as usize);
         }
         let d = Settings::default();
         let on = |id: Option<ConfigId>, or: bool| id.map_or(or, |i| self.config.get_bool(i));
@@ -429,9 +429,16 @@ impl NativeMod for CageNights {
         let c = host.config();
         let level = |key, label, text, or| c.register_int(key, label, text, or, 0, 100, 5, None, 0);
         // Asked first: the settings themselves are in this language from the next start on.
-        let language = c.register_choice("language", "Language", "Menus and subtitles. The voices stay English. These settings follow at the next start.", &lang::NAMES.map(hud::bare).each_ref().map(String::as_str), 0, None, 0);
+        // The game cannot be asked yet: what it said the last time.
+        if let Some(l) = std::fs::read_to_string(self.shared.data.join("language.txt")).ok().and_then(|s| s.trim().parse().ok()) {
+            lang::set_game(l);
+        }
+        let mut names = lang::NAMES.map(hud::bare).to_vec();
+        names.push("Like the game".into());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let language = c.register_choice("language", "Language", "Menus and subtitles. The voices stay English. These settings follow at the next start.", &names, lang::LIKE_THE_GAME as u32, None, 0);
         if let Some(i) = language {
-            lang::set(c.get_choice(i) as usize);
+            lang::choose(c.get_choice(i) as usize);
         }
         *lock(&self.shared.ids) = Ids {
             language,

@@ -328,6 +328,8 @@ pub struct Show {
     stage: Stage,
     sound: Arc<Sound>,
     dir: PathBuf,
+    /// The game has said which language it is in.
+    tongue: bool,
     talk: Talk,
     rng: Rng,
     mode: Mode,
@@ -480,7 +482,7 @@ impl Show {
             game, career, hud: Hud::default(), log, last_end: None, stage: Stage::new(seed ^ 0x51), sound, dir, talk: Talk::new(seed ^ 0x77),
             rng, mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
             shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: Vec::new(), places, fixed, pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
-            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, bouts_tonight: [0; 2], raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
+            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, tongue: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, bouts_tonight: [0; 2], raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
             #[cfg(feature = "auto")]
             auto: Default::default(),
         }
@@ -618,6 +620,13 @@ impl Show {
             return;
         }
         self.runs(dt);
+        if !self.tongue && self.in_view > 0.0 && let Some(id) = self.game.language().filter(|id| *id != 0) {
+            self.tongue = true;
+            let l = crate::lang::from_game(id);
+            crate::lang::set_game(l);
+            let _ = std::fs::write(self.dir.join("language.txt"), l.to_string());
+            self.log.push(format!("the game's language: {id:08X}, {}", crate::lang::NAMES[l]));
+        }
         if !self.closed && !self.stage.up() && !self.seen(dt) {
             // What still has to go goes, everything else waits. A wallet filled now could belong to the save that leaves.
             self.stage.sweep(&mut self.game, dt);

@@ -30,6 +30,31 @@ fn book(lang: usize) -> Option<&'static Book> {
     BOOKS.get_or_init(|| FILES.iter().map(|f| serde_json::from_str(f).expect("lang")).collect()).get(lang.checked_sub(1)?)
 }
 
+/// The choice after the languages: whatever the game is set to. What nobody has touched stays there.
+pub const LIKE_THE_GAME: usize = NAMES.len();
+static GAME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The game says its language as the hash of a code, like `de`. Another number is a language without texts here.
+pub fn from_game(id: u32) -> usize {
+    let is = |codes: &[&str]| codes.iter().any(|c| crate::game::joaat(c) == id);
+    match () {
+        () if is(&["de", "de-de"]) => 1,
+        () if is(&["fr", "fr-fr", "fr-ca"]) => 2,
+        () if is(&["es", "es-es", "es-mx", "es-419", "mx"]) => 3,
+        () if is(&["pt", "pt-br", "ptbr", "pt-pt", "br"]) => 4,
+        () => 0,
+    }
+}
+
+pub fn set_game(lang: usize) {
+    GAME.store(lang.min(NAMES.len() - 1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// From the number of the setting.
+pub fn choose(choice: usize) {
+    set(if choice < NAMES.len() { choice } else { GAME.load(std::sync::atomic::Ordering::Relaxed) });
+}
+
 #[cfg(not(test))]
 mod now {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -135,6 +160,20 @@ mod tests {
 
     fn holes(s: &str) -> BTreeSet<&str> {
         s.split('{').skip(1).map(|p| p.split('}').next().unwrap()).collect()
+    }
+
+    #[test]
+    fn the_language_of_the_game() {
+        // As the real game answers when it is German.
+        assert_eq!(from_game(1_691_048_154), 1);
+        assert_eq!(["en", "de", "fr", "es", "pt-br", "ja"].map(|c| from_game(crate::game::joaat(c))), [0, 1, 2, 3, 4, 0]);
+        assert_eq!(from_game(0), 0);
+        set_game(1);
+        choose(LIKE_THE_GAME);
+        assert_eq!(t("Go in"), book(1).unwrap().texts["Go in"]);
+        choose(0);
+        assert_eq!(t("Go in"), "Go in");
+        set_game(0);
     }
 
     #[test]

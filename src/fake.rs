@@ -388,6 +388,7 @@ impl Backend for Fake {
 
         // Commands without a person or thing.
         if is(&c::PLAYER_PED_ID) { return one(if w.things.contains_key(&ME) { ME } else { 0 }); }
+        if is(&c::GET_CURRENT_LANGUAGE) { return one(joaat("en") as u64); }
         if is(&c::GET_CLOCK_HOURS) { return one(w.hour as u64); }
         if is(&c::IS_SCREEN_FADED_OUT) { return one(w.faded as u64); }
         if is(&c::GET_PAUSE_STATE_FLAGS) { return one(if w.paused { 4 } else { 0 }); }

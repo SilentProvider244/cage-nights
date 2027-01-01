@@ -1071,6 +1071,10 @@ impl Game {
     }
 
     /// Money in the wallet, `None` when it cannot be reached right now.
+    pub fn language(&mut self) -> Option<u32> {
+        self.call(&c::GET_CURRENT_LANGUAGE, &[]).map(|r| r[0] as u32)
+    }
+
     pub fn cash(&mut self) -> Option<i64> {
         self.move_cash(0)
     }
