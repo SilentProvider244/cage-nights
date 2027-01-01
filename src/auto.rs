@@ -191,11 +191,13 @@ impl Show {
             let rim: Vec<_> = (0..12).map(|k| ring.at(k as f32 * 0.5236, 8.0)).map(|q| self.game.ground([q[0], q[1], z + 1.5])).collect();
             let good = rim.iter().flatten().filter(|h| (**h - z).abs() < 0.5).count();
             let road = self.game.on_road(c);
-            let worth = good as f32 - if road { 6.0 } else { 0.0 } - flat(c, at) * 0.05;
+            // Something above it, higher than the fence: a hall.
+            let roof = self.game.ground([c[0], c[1], z + 22.0]).filter(|h| *h > z + 6.5);
+            let worth = good as f32 - if road { 6.0 } else { 0.0 } - flat(c, at) * 0.05 + if roof.is_some() { 12.0 } else { 0.0 };
             if a.best.is_none_or(|b| worth > b.0) {
                 a.best = Some((worth, c));
                 let free: Vec<u32> = rim.iter().enumerate().filter(|(_, h)| h.is_some_and(|h| (h - z).abs() < 0.5)).map(|(k, _)| k as u32 * 30).collect();
-                self.test(format!("Boden {:.2} {:.2} {:.2}: Rand frei {good}/12 {free:?}, Strasse {road}", c[0], c[1], c[2]));
+                self.test(format!("Boden {:.2} {:.2} {:.2}: Rand frei {good}/12 {free:?}, Strasse {road}, Dach {roof:.1?}", c[0], c[1], c[2]));
             }
         }
         if a.spots.is_empty() {
