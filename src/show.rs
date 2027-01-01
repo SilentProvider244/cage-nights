@@ -90,8 +90,6 @@ pub struct Settings {
     pub small_crowd: bool,
     /// Two cars with their lights on it.
     pub cars: bool,
-    /// Blood and sweat.
-    pub marks: bool,
     /// Bouts of others before one's own on a full card.
     pub before: u32,
     /// How hard fighters hit, 1.0 is normal.
@@ -101,7 +99,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { any_hour: false, voices: true, subtitles: true, texts: true, camera: true, raids: true, limp: true, shirt_off: false, small_crowd: false, cars: false, marks: true, before: BEFORE_YOU, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
+        Self { any_hour: false, voices: true, subtitles: true, texts: true, camera: true, raids: true, limp: true, shirt_off: false, small_crowd: false, cars: false, before: BEFORE_YOU, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
     }
 }
 
@@ -647,7 +645,6 @@ impl Show {
         self.set = *set;
         self.stage.small = set.small_crowd;
         self.stage.parking = set.cars;
-        self.stage.marks = set.marks;
         self.talk.fighters_on = set.voices;
         self.sound.alive();
         self.sound.mix(|m| m.levels = set.levels);
@@ -785,7 +782,6 @@ impl Show {
                 let before = self.clock.0.replace(now);
                 if self.waiting.is_none() && before.is_some_and(|b| slept(b, now)) && self.career.sleep() {
                     self.log.push("slept: nothing hurts any more".into());
-                    self.wash();
                     self.note(t("You slept it off."), 4.0);
                     self.dirty = true;
                 }
@@ -922,12 +918,6 @@ impl Show {
         }
     }
 
-    fn wash(&mut self) {
-        if let Some(h) = self.game.player().filter(|_| self.set.marks) {
-            self.game.wash(h);
-        }
-    }
-
     fn at_doctor(&mut self, h: crate::game::Handle, at: V3) -> bool {
         if self.career.injury(&self.me()) == 0 || self.running() || self.game.in_vehicle(h) {
             return false;
@@ -958,7 +948,6 @@ impl Show {
         self.career.earned -= fee;
         self.limp_check = 0.0;
         self.log.push(format!("patched up for {fee}"));
-        self.wash();
         self.note(t("Good as new. Try to duck next time."), 4.0);
         self.save();
     }
@@ -2705,7 +2694,6 @@ impl Show {
                 self.log.push(format!("learned a swing of {}: {action:08X}", if mine { "the player" } else { "a fighter" }));
             }
         }
-        self.stage.sweats(&mut self.game, dt, (bout.age / 120.0).min(0.8));
         let events = bout.tick(dt, &look);
         let left = [0, 1].map(|i| bout.c[i].hp / bout.c[i].max);
         self.mood.tick(dt, (bout.phase == Phase::Fight).then_some(left));
@@ -2872,7 +2860,6 @@ impl Show {
         }
         // The crowd wakes up when somebody takes a real beating, not at every punch.
         if !blocked {
-            self.stage.mark(&mut self.game, on.i(), hard);
             self.mood.blow(took, hard);
             let b = &mut self.beating[on.i()];
             b.push_back((self.time, took));
@@ -2942,7 +2929,6 @@ impl Show {
             return;
         };
         self.stage.live = !f.over;
-        self.stage.sweats(&mut self.game, dt, (f.age / 90.0).min(0.8));
         let look = self.stage.look_at_four(&mut self.game, dt, f.m.map(|m| m.foe), f.m.map(|m| m.out));
         let news = f.tick(dt, &look);
         let near = f.m.iter().filter(|m| !m.out).map(|m| m.hp / m.max).fold(1.0, f32::min);
@@ -2982,7 +2968,6 @@ impl Show {
                 self.stage.strike_at(&mut self.game, i, j, &moves);
             }
             News::Hit { on, by, took, hard, by_game } => {
-                self.stage.mark(&mut self.game, on, hard);
                 self.mood.blow(took, hard);
                 if on == 0 {
                     self.hud.red = if hard { 1.0 } else { 0.6 };

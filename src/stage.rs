@@ -291,12 +291,7 @@ pub struct Stage {
     pub small: bool,
     /// Cars park at the cage.
     pub parking: bool,
-    /// A fight is to be seen on those who had it.
-    pub marks: bool,
-    sweat_next: f32,
     stuck_gun: bool,
-    /// Who bled first, and how long until it is looked at.
-    bled: Option<(Handle, f32)>,
     cars: crate::cars::Cars,
     /// Somebody is near enough to see the light.
     pub lit: bool,
@@ -675,7 +670,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, marks: true, sweat_next: 0.0, stuck_gun: false, bled: None, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -1597,37 +1592,6 @@ impl Stage {
             begin_rise(game, p, full);
         }
         self.referee_next = 0.0;
-    }
-
-    /// A hard blow leaves a mark, and whoever boxes gets wet.
-    pub fn mark(&mut self, game: &mut Game, slot: usize, hard: bool) {
-        if !self.marks {
-            return;
-        }
-        let Some(h) = (if slot == 0 && self.you.is_some() { self.you } else { self.fighters[slot] }).map(|p| p.h) else { return };
-        game.bleed(h, if hard { 0.2 } else { 0.06 }, 0.9);
-        // It comes up within a second.
-        if hard && self.bled.is_none() {
-            self.bled = Some((h, 3.0));
-        }
-    }
-
-    /// Every few seconds of a fight, `how` from 0 to 1.
-    pub fn sweats(&mut self, game: &mut Game, dt: f32, how: f32) {
-        if let Some((h, t)) = self.bled.as_mut().filter(|b| b.1 > 0.0) {
-            *t -= dt;
-            if *t <= 0.0 {
-                self.notes.push(format!("blood, the game says bloody: {}", game.bloody(*h)));
-            }
-        }
-        self.sweat_next -= dt;
-        if self.sweat_next > 0.0 || !self.marks {
-            return;
-        }
-        self.sweat_next = 5.0;
-        for h in self.fighters.iter().flatten().chain(&self.you).map(|p| p.h).collect::<Vec<_>>() {
-            game.sweat(h, how);
-        }
     }
 
     /// A blow the bout decided is made visible on the player.

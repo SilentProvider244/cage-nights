@@ -54,6 +54,7 @@ impl Show {
         if self.game.covered() || self.game.loading() || self.held {
             return;
         }
+        (set.cars, set.camera) = (true, true);
         let mut a = std::mem::take(&mut self.auto);
         if PLAN == Some("scout") {
             set.any_hour = true;
@@ -72,7 +73,7 @@ impl Show {
         }
         if a.now.is_none() {
             // Everything happens at a cage that is open.
-            a.now = if self.mode == Mode::Open || self.side { a.todo.pop() } else { None };
+            a.now = if self.mode == Mode::Open || self.side || a.todo.last() == Some(&"gun") { a.todo.pop() } else { None };
             if let Some(what) = a.now {
                 (a.t, a.begun, a.felt, a.fights, a.helped, a.walked) = (0.0, false, 0, 0.0, 0, false);
                 // The save of the test may be broke, and the entry has to be paid.
@@ -95,13 +96,11 @@ impl Show {
         }
         let what = a.now.unwrap_or("");
         set.shirt_off = what == "shirt";
-        (set.cars, set.camera) = (true, true);
         a.t += dt;
         a.button -= dt;
         let busy = !matches!(self.mode, Mode::Open | Mode::Idle) && !self.side;
-        if what == "gun" || what == "blood" {
-            let over = if what == "gun" { self.auto_gun(&mut a, me, dt) } else { self.auto_blood(&mut a, me, dt) };
-            if over {
+        if what == "gun" {
+            if self.auto_gun(&mut a, me, dt) {
                 self.game.stop_tasks(me);
                 a.now = None;
             }
@@ -231,43 +230,36 @@ impl Show {
         }
     }
 
-    /// Draws the best gun there is, three times. The mod has to take it away again every time.
+    /// Comes with a gun in the hand, like somebody who just walks up. Far away nobody takes it, at the cage the mod has to.
     fn auto_gun(&mut self, a: &mut Auto, me: Handle, dt: f32) -> bool {
         let armed = self.game.armed(me);
-        a.drawn += armed as u32;
         a.step -= dt;
-        if a.step <= 0.0 && a.t < 10.0 {
-            a.step = 4.0;
-            let gun = self.game.best_gun(me);
-            self.game.draw_gun(me, gun);
-            self.test(format!("zieht {gun:08X}, vorher {} Bilder bewaffnet", a.drawn));
+        if !self.caged && a.drawn == 0 {
+            if armed {
+                a.drawn = 1;
+                self.test("weit weg bewaffnet: true".into());
+            } else if a.step <= 0.0 {
+                // One way after the other: the button, then the best gun.
+                a.key += 1;
+                a.step = 2.5;
+                let gun = self.game.best_gun(me);
+                if a.key % 2 == 0 {
+                    self.game.draw_gun(me, gun);
+                }
+                self.test(format!("zieht, Weg {}, beste Waffe {gun:08X}", a.key % 2));
+            } else if a.step > 2.3 && a.key % 2 == 1 {
+                self.game.press("INPUT_TOGGLE_HOLSTER");
+            }
         }
-        if a.t < 14.0 {
+        if !self.caged {
+            a.punch = 0.0;
+            return a.t > 120.0;
+        }
+        a.punch += dt;
+        if a.punch < 5.0 {
             return false;
         }
-        self.test(format!("{} gun: {} Bilder bewaffnet gesehen, am Ende bewaffnet {armed}", if a.drawn == 0 { "OFFEN, nie bewaffnet," } else if armed { "FEHLER" } else { "OK" }, a.drawn));
-        true
-    }
-
-    /// All the blood there is, for the pictures, and then clean again.
-    fn auto_blood(&mut self, a: &mut Auto, me: Handle, dt: f32) -> bool {
-        a.step -= dt;
-        if a.step <= 0.0 && a.t < 16.0 {
-            a.step = 4.0;
-            self.game.bleed(me, 1.0, 1.0);
-            self.game.sweat(me, 1.0);
-            let red = self.game.bloody(me);
-            self.test(format!("Blut voll, {:.0} s: blutig {red}", a.t));
-        }
-        if a.t > 17.0 && a.drawn == 0 {
-            a.drawn = 1;
-            self.game.wash(me);
-        }
-        if a.t < 20.0 {
-            return false;
-        }
-        let red = self.game.bloody(me);
-        self.test(format!("OK blood: gewaschen, blutig {red}"));
+        self.test(format!("{} gun: am Käfig nach 5 s bewaffnet {armed}", if a.drawn == 0 { "OFFEN, nie bewaffnet," } else if armed { "FEHLER" } else { "OK" }));
         true
     }
 
