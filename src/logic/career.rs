@@ -89,13 +89,17 @@ pub struct Career {
     pub seen_looks: Vec<u64>,
     /// Looks that would not fight, once for every time.
     pub lazy: Vec<u64>,
+    /// Messages from Crane, evenings since the last one, and the rung he knew then.
+    pub texts: u32,
+    pub quiet_nights: u32,
+    pub told_tier: u32,
 }
 
 impl Default for Career {
     fn default() -> Self {
         Self {
             version: 2, nights: 0, wins: 0, losses: 0, draws: 0, knockouts: 0, streak: 0, best_streak: 0, tier: 0, rung_wins: 0, champion: false,
-            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(),
+            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0,
         }
     }
 }
@@ -104,6 +108,7 @@ impl Career {
     /// Puts impossible values right, so a damaged or edited file cannot break a night.
     fn mended(mut self) -> Self {
         self.tier = self.tier.min(4);
+        self.told_tier = self.told_tier.min(4);
         self.rung_wins = self.rung_wins.min(9);
         self.open_bet = self.open_bet.clamp(0, 2500);
         self.owed = self.owed.clamp(0, MAX_PAYOUT);

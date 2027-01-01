@@ -20,6 +20,8 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 ![A fight](docs/fight.jpg)
 
+**Messages.** Some evenings Crane writes when the cages open: a title fight, somebody who beat you, a new rung, or just a good card. Whoever he names is there for you that night. Never two evenings in a row, and *Crane writes* in the settings turns it off. The message is only shown, nothing of it goes into the save of the game.
+
 22 fighters, each with their own words and one of five styles. They remember you. Crane runs the place.
 
 The mod keeps the score itself, so it also works with god mode. A bout that breaks off for any reason gives your stake back.

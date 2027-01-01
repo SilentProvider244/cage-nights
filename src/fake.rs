@@ -75,6 +75,9 @@ struct World {
     soon: Vec<(f32, u64, V3, f32, bool)>,
     cash: i64,
     hour: i32,
+    /// Text messages on the phone, and whether the phone takes them.
+    letters: Vec<String>,
+    no_phone: bool,
     mission: bool,
     vehicle: bool,
     faded: bool,
@@ -139,7 +142,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -435,6 +438,17 @@ impl Backend for Fake {
             w.next += 1;
             w.captions.push(text);
             return one(w.next);
+        }
+        if is(&c::VISE_PHONE_NOTIFY) {
+            let read = |p: u64| unsafe { std::ffi::CStr::from_ptr(p as *const std::ffi::c_char) }.to_str().expect("text").to_owned();
+            let (from, title, text) = (read(a[1]), read(a[2]), read(a[3]));
+            // What VISE refuses.
+            if a[0] == 0 || from.is_empty() || from.len() > 63 || title.len() > 255 || text.is_empty() || text.len() > 255 || a[4] != 1 || a[6] > 60_000 {
+                w.bad(format!("text message {from:?} {text:?} {:?}", &a[4..]));
+            }
+            if w.no_phone { return one(0); }
+            w.letters.push(text);
+            return one(7);
         }
         if is(&c::VISE_CLEAR_SUBTITLE) {
             if a[0] == 0 { w.bad("cleared a subtitle of somebody else".into()); }
@@ -2257,4 +2271,121 @@ fn a_full_card_can_be_left() {
     r.leave();
     r.w.borrow_mut().me().at[0] += 900.0;
     r.clean("left card");
+}
+
+/// Crane writes when the cages open, once, and whoever he names stands there.
+#[test]
+fn crane_writes_when_the_cages_open() {
+    let mut r = Rig::new("letter");
+    r.w.borrow_mut().hour = 20;
+    r.run(3.0);
+    r.w.borrow_mut().hour = 22;
+    r.run(20.0);
+    {
+        let w = r.w.borrow();
+        assert_eq!(w.letters.len(), 1, "{}", r.show.log.join("\n"));
+        assert!(w.letters[0].starts_with("Crane here.") && PLACES.iter().any(|p| w.letters[0].contains(p.name)), "{:?}", w.letters);
+    }
+    r.run(60.0);
+    assert_eq!(r.w.borrow().letters.len(), 1, "again the same night");
+    // Somebody is ahead of the player: named in the message, and there when the player comes.
+    let evil = &crate::logic::roster::fighters()[4];
+    r.show.career.nights = 3;
+    r.show.career.losses = 2;
+    r.show.career.rivals.insert(evil.id.clone(), crate::logic::career::Rival { beat_player: 2, lost_to_player: 0, refused: 0 });
+    for _ in 0..2 {
+        r.w.borrow_mut().hour = 12;
+        r.run(3.0);
+        r.w.borrow_mut().hour = 23;
+        r.run(20.0);
+    }
+    assert_eq!(r.w.borrow().letters.len(), 2, "{}", r.show.log.join("\n"));
+    assert!(r.w.borrow().letters[1].starts_with(&evil.name), "{:?}", r.w.borrow().letters);
+    let place = &PLACES[1];
+    r.w.borrow_mut().me().at = [place.host.0[0] + 1.5, place.host.0[1], place.at[2] + 1.0];
+    r.run(25.0);
+    assert!(r.show.boxers() == 0 || !r.show.log.iter().any(|l| l.contains(&format!("{} comes as", evil.name))), "the promised one boxes for others");
+    r.take(0);
+    assert_eq!(r.show.last_foe, Some(4), "{}", r.show.log.join("\n"));
+    r.show.finish("test");
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("letter");
+}
+
+/// Nothing comes when it would only be in the way.
+#[test]
+fn crane_knows_when_to_keep_quiet() {
+    let night = |r: &mut Rig| {
+        r.w.borrow_mut().hour = 21;
+        r.run(3.0);
+        r.w.borrow_mut().hour = 22;
+        r.run(25.0);
+    };
+    // A save from the middle of the night.
+    let mut r = Rig::new("quiet1");
+    r.w.borrow_mut().hour = 23;
+    r.run(40.0);
+    assert!(r.w.borrow().letters.is_empty());
+    // Another save is loaded: day before, night after, but nobody lived through the evening.
+    r.w.borrow_mut().hour = 12;
+    r.run(3.0);
+    r.w.borrow_mut().loading = true;
+    r.run(1.0);
+    r.w.borrow_mut().hour = 23;
+    r.w.borrow_mut().loading = false;
+    r.run(40.0);
+    assert!(r.w.borrow().letters.is_empty());
+    // Switched off.
+    let mut r = Rig::new("quiet2");
+    r.set.texts = false;
+    night(&mut r);
+    assert!(r.w.borrow().letters.is_empty());
+    // On a mission it waits for the end of it, but not until the morning.
+    let mut r = Rig::new("quiet3");
+    r.w.borrow_mut().mission = true;
+    night(&mut r);
+    assert!(r.w.borrow().letters.is_empty());
+    r.w.borrow_mut().mission = false;
+    r.run(8.0);
+    assert_eq!(r.w.borrow().letters.len(), 1);
+    let mut r = Rig::new("quiet4");
+    r.w.borrow_mut().mission = true;
+    night(&mut r);
+    r.w.borrow_mut().hour = 3;
+    r.run(3.0);
+    r.w.borrow_mut().mission = false;
+    r.run(20.0);
+    assert!(r.w.borrow().letters.is_empty());
+    // A VISE without phone: the mod's own line says it.
+    let mut r = Rig::new("quiet5");
+    r.w.borrow_mut().no_phone = true;
+    r.w.borrow_mut().hour = 21;
+    r.run(3.0);
+    r.w.borrow_mut().hour = 22;
+    let mut seen = false;
+    for _ in 0..(25.0 / DT) as u32 {
+        r.step(&[]);
+        seen |= r.show.hud.note.as_ref().is_some_and(|n| format!("{n:?}").contains("Crane here."));
+    }
+    assert!(seen);
+    r.clean("quiet");
+}
+
+/// Every message in every language fits on the phone.
+#[test]
+fn messages_fit_on_the_phone() {
+    let longest = crate::logic::roster::fighters().iter().map(|f| f.name.len()).max().unwrap();
+    let (name, place) = ("N".repeat(longest), "P".repeat(PLACES.iter().map(|p| p.name.len()).max().unwrap()));
+    for raw in [include_str!("../lang/de.json"), include_str!("../lang/es.json"), include_str!("../lang/fr.json"), include_str!("../lang/pt_BR.json")] {
+        let book: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let mut n = 0;
+        for (en, own) in book["texts"].as_object().unwrap().iter().filter(|(k, _)| k.ends_with("is closest.")) {
+            n += 1;
+            for text in [en.as_str(), own.as_str().unwrap()] {
+                let full = crate::lang::fill(text, &[&name, &name, &99_999, &place]);
+                assert!(full.len() <= 240, "{} {full}", full.len());
+            }
+        }
+        assert_eq!(n, 6);
+    }
 }

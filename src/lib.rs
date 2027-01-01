@@ -148,6 +148,7 @@ struct Ids {
     any_hour: Option<ConfigId>,
     voices: Option<ConfigId>,
     subtitles: Option<ConfigId>,
+    texts: Option<ConfigId>,
     punch: Option<ConfigId>,
     voice: Option<ConfigId>,
     crowd: Option<ConfigId>,
@@ -202,6 +203,7 @@ impl Shared {
             any_hour: on(ids.any_hour, d.any_hour),
             voices: on(ids.voices, d.voices),
             subtitles: on(ids.subtitles, d.subtitles),
+            texts: on(ids.texts, d.texts),
             hurt: ids.punch.map_or(1.0, |i| [0.65, 1.0, 1.35][self.config.get_choice(i).min(2) as usize]),
             levels: sound::Levels {
                 crowd: level(ids.crowd, d.levels.crowd),
@@ -402,6 +404,7 @@ impl NativeMod for CageNights {
             any_hour: c.register_bool("any_hour", &own("Open at any hour"), &own("Off: fights from 22:00 to 6:00. The pins are always on the map."), false, None, 0),
             voices: c.register_bool("fighter_talk", &own("Fighters talk"), &own("Trash talk during the bout."), true, None, 0),
             subtitles: c.register_bool("subtitles", &own("Subtitles"), &own("Shows what is said."), true, None, 0),
+            texts: c.register_bool("texts", &own("Crane writes"), &own("A text message some evenings, when there is something to come for."), true, None, 0),
             voice: level("volume_voices", &own("Voices"), &own("Volume of fighters and announcer."), 100),
             crowd: level("volume_crowd", &own("Crowd"), &own("Volume of the crowd."), 60),
             blows: level("volume_blows", &own("Bell"), &own("Volume of the bell. Punches are the game's own."), 90),

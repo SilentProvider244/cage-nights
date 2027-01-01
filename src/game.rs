@@ -827,6 +827,29 @@ impl Game {
         self.call(&c::VISE_SHOW_SUBTITLE, &[raw.as_ptr() as u64, i(ms)]).map(|r| r[0] as u32).filter(|id| *id != 0)
     }
 
+    /// A text message with the phone's own sound. It is only shown: nothing of it goes into the save of the game.
+    pub fn text_message(&mut self, from: &str, text: &str, seconds: f32) -> bool {
+        let raw = |s: &str, most: usize| {
+            let mut out = String::new();
+            for c in s.chars().filter(|c| *c != '~' && !c.is_control()) {
+                if out.len() + c.len_utf8() > most {
+                    break;
+                }
+                out.push(c);
+            }
+            out.push('\0');
+            out.into_bytes()
+        };
+        let (who, body) = (raw(from, 60), raw(text, 250));
+        if who.len() < 2 || body.len() < 2 {
+            return false;
+        }
+        const SMS: u64 = 1;
+        let ms = (seconds.clamp(2.0, 20.0) * 1000.0) as u64;
+        let name = who.as_ptr() as u64;
+        self.call(&c::VISE_PHONE_NOTIFY, &[joaat("cage_nights_crane") as u64, name, name, body.as_ptr() as u64, SMS, 0, ms]).is_some_and(|r| r[0] as u32 != 0)
+    }
+
     pub fn end_subtitle(&mut self, id: u32) {
         // Zero would remove a line of somebody else.
         if id != 0 {

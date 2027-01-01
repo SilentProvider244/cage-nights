@@ -71,6 +71,7 @@ pub const VISE_CREATE_OBJECT: Cmd = Cmd { name: "VISE::_CREATE_OBJECT", hash: 0x
 pub const VISE_ADD_CASH: Cmd = Cmd { name: "VISE::_ADD_CASH", hash: 0x5649534543415331, cells: 2 };
 pub const VISE_SHOW_SUBTITLE: Cmd = Cmd { name: "VISE::_SHOW_SUBTITLE", hash: 0x5649534553554231, cells: 2 };
 pub const VISE_CLEAR_SUBTITLE: Cmd = Cmd { name: "VISE::_CLEAR_SUBTITLE", hash: 0x5649534553554230, cells: 1 };
+pub const VISE_PHONE_NOTIFY: Cmd = Cmd { name: "VISE::_PHONE_NOTIFY", hash: 0x5649534550484E31, cells: 7 };
 pub const VISE_IS_MISSION_ACTIVE: Cmd = Cmd { name: "VISE::_IS_MISSION_ACTIVE", hash: 0x5649534553544F02, cells: 0 };
 pub const SET_ENTITY_VISIBLE: Cmd = Cmd { name: "ENTITY::SET_ENTITY_VISIBLE", hash: 0x37B27ED0E86B4B03, cells: 3 };
 pub const SET_ENTITY_ALPHA: Cmd = Cmd { name: "ENTITY::SET_ENTITY_ALPHA", hash: 0xE2618458F20896D4, cells: 4 };
@@ -201,6 +202,7 @@ pub const ALL: &[&Cmd] = &[
     &VISE_ADD_CASH,
     &VISE_SHOW_SUBTITLE,
     &VISE_CLEAR_SUBTITLE,
+    &VISE_PHONE_NOTIFY,
     &VISE_IS_MISSION_ACTIVE,
     &SET_ENTITY_VISIBLE,
     &SET_ENTITY_ALPHA,

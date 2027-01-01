@@ -5,6 +5,7 @@ use crate::lang::{subtitle, t};
 use crate::tr;
 use crate::logic::bout::{Bout, End, Event, How, Look, PLAYER_HP, Phase, Plan, Rules, Side, Weight};
 use crate::logic::career::{self, Career, Loaded, PER_ROUND, Progress, STAKES, SURVIVAL_ROUNDS, TIERS, fee, pot, survivor};
+use crate::logic::invite::Why;
 use crate::logic::mood::Mood;
 use crate::logic::ring::{Ring, V3, candidates, flat, spread};
 use crate::logic::rng::Rng;
@@ -61,6 +62,8 @@ pub struct Settings {
     pub any_hour: bool,
     pub voices: bool,
     pub subtitles: bool,
+    /// Crane writes when there is something to come for.
+    pub texts: bool,
     /// How hard fighters hit, 1.0 is normal.
     pub hurt: f32,
     pub levels: Levels,
@@ -68,7 +71,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { any_hour: false, voices: true, subtitles: true, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
+        Self { any_hour: false, voices: true, subtitles: true, texts: true, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
     }
 }
 
@@ -316,6 +319,12 @@ pub struct Show {
     pub in_view: f32,
     /// Pressed in the settings, which can be open while the game is paused.
     asked: (bool, bool),
+    /// The hour on the clock when it was last looked at, and seconds until the next look.
+    clock: (Option<i32>, f32),
+    /// Crane has something to write, in so many seconds.
+    letter: Option<(Why, f32)>,
+    /// Who he wrote about: they are there tonight.
+    promised: Option<usize>,
 }
 
 impl Show {
@@ -339,7 +348,7 @@ impl Show {
             game, career, hud: Hud::default(), log, last_end: None, stage: Stage::new(seed ^ 0x51), sound, dir, talk: Talk::new(seed ^ 0x77),
             rng: Rng::new(seed), mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
             shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: [None; PLACES.len()], pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
-            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; 2], cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false),
+            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; 2], cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None,
         }
     }
 
@@ -464,6 +473,8 @@ impl Show {
         if !self.stage.up() && self.game.loading() {
             self.in_view = 0.0;
             self.asked = (false, false);
+            // Another save, another evening.
+            (self.clock, self.letter, self.promised) = ((None, 0.0), None, None);
         }
         // No clock, no word, no order while the game stands still.
         if held {
@@ -512,6 +523,7 @@ impl Show {
             return;
         }
         self.pins(dt);
+        self.post(dt);
         if self.stage.up() {
             self.evening(dt, input);
         } else {
@@ -605,6 +617,80 @@ impl Show {
             self.log.push(format!("stake {stake} goes back"));
             self.owe(stake);
         }
+    }
+
+    // --- Crane writes ---
+
+    /// Looks at the clock once a second. A message comes when the cages open while the player is about, never because a
+    /// save from the middle of the night was loaded.
+    fn post(&mut self, dt: f32) {
+        self.clock.1 -= dt;
+        if self.clock.1 <= 0.0 {
+            self.clock.1 = 1.0;
+            if let Some(now) = self.game.hour() {
+                let open = |h: i32| !(6..22).contains(&h);
+                let before = self.clock.0.replace(now);
+                if before.is_some_and(|b| !open(b)) && open(now) {
+                    self.promised = None;
+                    self.letter = self.career.opening().map(|why| (why, 4.0 + 12.0 * self.rng.unit()));
+                    self.dirty = true;
+                } else if !open(now) {
+                    (self.promised, self.letter) = (None, None);
+                } else if (2..6).contains(&now) && self.letter.take().is_some() {
+                    self.log.push("Crane does not write any more tonight".into());
+                }
+            }
+        }
+        let Some((why, wait)) = self.letter.as_mut().map(|(w, t)| { *t -= dt; (w.clone(), *t) }) else { return };
+        if wait > 0.0 {
+            return;
+        }
+        if !self.set.texts || self.stage.up() {
+            // Not wanted, or the player is at the cage already.
+            self.letter = None;
+            return;
+        }
+        let Some((h, at)) = self.game.player().and_then(|h| self.game.position(h).map(|p| (h, p))) else { return };
+        if self.game.on_mission() || self.game.dead(h) || self.game.faded() || self.game.wanted(h) > 0 {
+            self.letter = Some((why, 5.0));
+            return;
+        }
+        self.letter = None;
+        let text = self.words(&why, at);
+        let sent = self.game.text_message("Crane", &text, 10.0);
+        if !sent {
+            self.note(format!("Crane: {text}"), 10.0);
+        }
+        self.career.texted();
+        self.dirty = true;
+        self.log.push(format!("Crane writes ({why:?}), on the phone: {sent}: {text}"));
+    }
+
+    /// Whoever is named in it is kept for the player until the morning.
+    fn words(&mut self, why: &Why, at: V3) -> String {
+        let near = PLACES.iter().min_by(|a, b| flat(a.at, at).total_cmp(&flat(b.at, at))).map_or("", |p| p.name);
+        if *why == Why::First {
+            return tr!("Crane here. I put on cage fights, every night from 22:00 to 6:00. The fists on your map are mine. {1} is closest.", near);
+        }
+        let who = match why {
+            Why::Grudge(id) => fighters().iter().position(|f| f.id == *id),
+            _ => None,
+        };
+        let who = who.unwrap_or_else(|| self.opponent(&[]));
+        self.promised = Some(who);
+        let (name, purse) = (fighters()[who].name.as_str(), self.career.purse());
+        match why {
+            Why::Belt => tr!("The belt is on the line tonight. You against {1}, ${2} for the winner. {3} is closest.", name, purse, near),
+            Why::Defend => tr!("{1} wants your belt. ${2} if you keep it. {3} is closest.", name, purse, near),
+            Why::Grudge(_) => tr!("{1} tells everybody how you went down. Come and shut that mouth. {2} is closest.", name, near),
+            Why::Rung => tr!("They call you {1} now. {2} does not buy it. ${3} says you can prove it. {4} is closest.", t(TIERS[self.career.tier as usize]), name, purse, near),
+            _ => tr!("Good card tonight, and {1} needs somebody to hit. ${2} if you win. {3} is closest.", name, purse, near),
+        }
+    }
+
+    /// The next one for the player: whoever Crane wrote about, or somebody from the pack.
+    fn challenger(&mut self) -> usize {
+        self.promised.unwrap_or_else(|| self.opponent(&[]))
     }
 
     // --- nobody fights yet ---
@@ -1567,7 +1653,7 @@ impl Show {
     fn chosen(&mut self, page: Page) {
         match (page, self.pick) {
             (Page::Main, 0) => {
-                self.last_foe = Some(self.opponent(&[]));
+                self.last_foe = Some(self.challenger());
                 self.show(Page::Stake);
             }
             (Page::Main, 1) => self.show(Page::Survival(false)),
@@ -1578,7 +1664,7 @@ impl Show {
                 self.show(Page::Pick(a, b));
             }
             (Page::Main, 4) => {
-                self.night = Some(Night { foe: self.opponent(&[]), left: BEFORE_YOU });
+                self.night = Some(Night { foe: self.challenger(), left: BEFORE_YOU });
                 self.next_on_card();
             }
             (Page::Main, 5) => self.show(Page::Records),
@@ -1588,6 +1674,7 @@ impl Show {
                 let (Some(who), Some(stake)) = (self.last_foe, STAKES.get(n).copied()) else { return };
                 let odds = self.career.odds(&fighters()[who].id);
                 if self.take(stake) {
+                    self.promised = self.promised.filter(|p| *p != who);
                     self.begin(Card::Main { who, stake, odds });
                 }
             }
@@ -1686,7 +1773,9 @@ impl Show {
     /// Anybody who was not in the cage lately, by chance.
     fn opponent(&mut self, not: &[usize]) -> usize {
         let f = fighters();
-        let free = |i: &usize| !not.contains(i);
+        // Somebody who was promised to the player does not box for others before.
+        let kept = self.promised;
+        let free = |i: &usize| !not.contains(i) && Some(*i) != kept;
         let mut pool: Vec<usize> = (0..f.len()).filter(free).filter(|i| !self.career.seen.contains(&f[*i].id) && Some(*i) != self.last_foe).collect();
         if pool.is_empty() {
             pool = (0..f.len()).filter(free).collect();
