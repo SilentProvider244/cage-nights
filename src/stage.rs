@@ -264,6 +264,10 @@ pub struct Stage {
     post: (V3, f32, f32),
     referee: Option<Handle>,
     referee_next: f32,
+    /// Sent out of the cage, and for how long he has been on his way back in.
+    ref_out: Option<f32>,
+    /// What he looks at from out there, for how long.
+    ref_look: Option<(V3, f32)>,
     crowd: Vec<Handle>,
     /// How long they still go wild.
     wild: f32,
@@ -681,7 +685,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -1875,6 +1879,19 @@ impl Stage {
         self.referee_next -= dt;
         let Some(h) = self.referee else { return };
         let Some(at) = game.position(h) else { return };
+        // Back from outside, by the gate like everybody.
+        if let Some(t) = self.ref_out {
+            self.ref_out = Some(t + dt);
+            if self.referee_next > 0.0 {
+                return;
+            }
+            self.referee_next = 0.5;
+            if !self.through_the_gate(game, h, at, ring, false) {
+                return;
+            }
+            (self.ref_out, self.ref_look) = (None, None);
+            self.notes.push("the referee is back in the cage".into());
+        }
         let me = game.player().and_then(|p| game.position(p)).filter(|p| ring.inside(*p, 0.6));
         let crowded = me.is_some_and(|p| flat(p, at) < REF_ROOM);
         if crowded {

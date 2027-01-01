@@ -13,20 +13,64 @@ impl Stage {
         }
     }
 
-    /// Among four the referee has no room to walk about: he goes to the one corner nobody came from and stays in it.
+    /// Among four there is no room for a referee: he walks out by the open gate, stands beside it and watches from there.
+    /// Whoever goes down gets his eyes first.
     pub(super) fn referee_aside(&mut self, game: &mut Game, dt: f32, ring: Ring) {
+        let Some((h, at)) = self.referee.and_then(|h| game.position(h).map(|at| (h, at))) else { return };
+        if ring.inside(at, 0.3) {
+            self.no_blow_at_referee(game);
+        }
+        if self.ref_out.is_none() {
+            self.notes.push("the referee goes outside for the four".into());
+        }
+        self.ref_out = Some(0.0);
+        if let Some(l) = self.ref_look.as_mut() {
+            l.1 -= dt;
+        }
         self.referee_next -= dt;
         if self.referee_next > 0.0 {
             return;
         }
-        self.referee_next = 1.2;
-        let Some((h, at)) = self.referee.and_then(|h| game.position(h).map(|at| (h, at))) else { return };
-        let to = ring.at(ring.door + std::f32::consts::FRAC_PI_4, ring.inner - 0.45);
-        if flat(at, to) > 0.5 {
-            game.walk(h, standing(to), 1.6, 3000);
-        } else {
-            game.face(h, standing(ring.centre), 1200);
+        self.referee_next = 0.5;
+        let post = self.beside_the_gate(ring);
+        if !self.through_the_gate(game, h, at, ring, true) {
+            return;
         }
+        if flat(at, post) > 0.6 {
+            game.walk(h, standing(post), 1.6, 3000);
+        } else {
+            self.referee_next = 1.2;
+            let look = self.ref_look.filter(|l| l.1 > 0.0).map_or(ring.centre, |l| l.0);
+            game.face(h, standing(look), 1200);
+        }
+    }
+
+    /// Outside, next to the gate and not in its way, on the side where Crane does not stand.
+    fn beside_the_gate(&self, ring: Ring) -> V3 {
+        let spots = [0.47f32, -0.47].map(|a| ring.at(ring.door + a, ring.inner + 1.5));
+        let crane = self.post.0;
+        if flat(spots[0], crane) >= flat(spots[1], crane) { spots[0] } else { spots[1] }
+    }
+
+    /// One step of the way out of the cage or into it, which leads through the gate. True once he is on the right side.
+    /// With the gate shut, or after too long, he is simply there.
+    pub(super) fn through_the_gate(&mut self, game: &mut Game, h: Handle, at: V3, ring: Ring, out: bool) -> bool {
+        let inside = ring.inside(at, 0.3);
+        if inside != out {
+            return true;
+        }
+        let (near, far) = (ring.at(ring.door, ring.inner - 0.8), ring.at(ring.door, ring.inner + 1.1));
+        let open = self.gate.as_ref().is_none_or(|g| g.goal > 0.5);
+        let waited = self.ref_out.unwrap_or(0.0);
+        if !open || waited > 15.0 {
+            let to = if out { self.beside_the_gate(ring) } else { ring.at(ring.door + std::f32::consts::FRAC_PI_2, ring.inner - 0.7) };
+            self.notes.push(format!("the referee is put {}, gate open: {open}", if out { "outside" } else { "inside" }));
+            game.place(h, standing(to), heading(to, ring.centre));
+            return false;
+        }
+        let (first, then) = if out { (near, far) } else { (far, near) };
+        game.walk(h, standing(if flat(at, first) > 0.8 { first } else { then }), 1.8, 3000);
+        false
     }
 
     fn one_of_four(&mut self, i: usize) -> Option<&mut Person> {
@@ -162,6 +206,9 @@ impl Stage {
             game.wake(h);
         }
         game.drop_down(h, i == 0);
+        // The referee turns to them.
+        self.ref_look = game.position(h).map(|at| (at, 3.0));
+        self.referee_next = 0.0;
     }
 
     pub fn back_in(&mut self, game: &mut Game, i: usize, at_once: bool) {

@@ -2831,16 +2831,22 @@ fn four_in_the_cage() {
         // Nobody of them looks like another.
         let looks: Vec<u64> = r.w.borrow().things.values().filter(|t| matches!(t.task, Task::Fight(_))).map(|t| t.model).collect();
         assert!(looks.iter().enumerate().all(|(k, l)| !looks[..k].contains(l)), "{looks:?}");
-        // The referee stays in the cage, in a corner of his own.
+        // The referee has left by the gate and stands beside it, in nobody's way.
         r.run(4.0);
-        let (ring, who) = (r.show.ring().unwrap(), r.w.borrow().things.values().find(|t| REFEREES.contains(&t.model)).map(|t| t.at));
-        assert!(who.is_some_and(|p| ring.inside(p, 0.0) && flat(p, ring.centre) > 2.0), "{who:?}");
+        let who = |r: &Rig| r.w.borrow().things.values().find(|t| REFEREES.contains(&t.model)).map(|t| t.at).unwrap();
+        let (ring, at) = (r.show.ring().unwrap(), who(&r));
+        let gate = ring.at(ring.door, ring.inner + 1.0);
+        assert!(!ring.inside(at, 0.8) && (1.2..3.2).contains(&flat(at, gate)), "{at:?}, the gate is at {gate:?}");
         r.until("the end", 300.0, |s| !s.fighting());
         let log = r.show.log.join("\n");
         let mine = log.contains("four settled: the player wins");
+        assert!(!ring.inside(who(&r), 0.8), "the referee went in among the four");
         assert!(mine || log.contains(" wins, each 100, paid to the player 0"), "{log}");
         (won, lost) = (won + mine as u32, lost + !mine as u32);
         r.run(6.0);
+        // Every other fight has him in the cage again.
+        r.run(14.0);
+        assert!(ring.inside(who(&r), 0.3), "the referee is still outside, {:?}", who(&r));
         assert_eq!(r.w.borrow().cash, if mine { cash + 300 } else { cash - 100 }, "{log}");
         assert_eq!((r.show.career.open_bet, r.show.career.fours, r.show.career.fours_won), (0, 1, mine as u32));
         assert_eq!(r.show.career.wins + r.show.career.losses, 0, "it is not a step on the ladder");

@@ -9,7 +9,7 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 **What.**
 - **Fight Night**: three rounds against somebody from your rung. A purse, a bet on yourself, five rungs, a belt at the top.
 - **Full card**: two bouts of others first, with a bet on each if you like, then you as the main event for one and a half times the purse. Win it and up to three more want a go, for half the purse each.
-- **Four in the cage**: you and three others, everyone against everyone. Each puts in the same, whoever goes down stays down, and the last one standing takes it all.
+- **Four in the cage**: you and three others, everyone against everyone. Each puts in the same, whoever goes down stays down, and the last one standing takes it all. The referee watches from beside the gate.
 - **Survival** ($100): six rounds, three opponents each. **Survival Hardcore** ($250): no last round. Your damage stays; after every round take the pot or go on.
 - **Bets**: Crane takes them, on two strangers or on yourself. He stands at the cage with his name over his head.
 
