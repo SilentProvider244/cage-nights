@@ -466,6 +466,8 @@ impl Backend for Fake {
         #[cfg(feature = "auto")]
         if is(&c::SET_CONTROL_VALUE) { return one(1); }
         #[cfg(feature = "auto")]
+        if [&c::BLOCK_PED_REACTIONS, &c::SET_ENTITY_PROOFS, &c::SET_LIGHTS_INTENSITY, &c::SUPPRESS_SHADOW, &c::MELEE_REACTION_FLAG, &c::CLEAR_MELEE_FLAG].iter().any(|x| is(x)) { return one(0); }
+        #[cfg(feature = "auto")]
         if is(&c::GET_SELECTED_PED_WEAPON) { return one(if w.gun { 0x78F7_8BAD } else { 0x5595_784F }); }
         #[cfg(feature = "auto")]
         if is(&c::GET_BEST_PED_WEAPON) { return one(0x78F7_8BAD); }
@@ -520,7 +522,7 @@ impl Backend for Fake {
         if is(&c::DELETE_VEHICLE) {
             let id = unsafe { read::<u64>(a[0], 0) };
             if let Some((kind, _)) = w.traffic.remove(&id) {
-                if !(1..=5).contains(&kind) || id == w.last_car || id == w.marked_car { w.bad("deleted a car that had to stay".into()); }
+                if matches!(kind, 7 | 8) || id == w.last_car || id == w.marked_car { w.bad("deleted a car that had to stay".into()); }
             } else if !w.cars.remove(&id) { w.bad("deleted a car of somebody else".into()); }
             w.things.remove(&id);
             return one(0);
@@ -2358,7 +2360,7 @@ fn people_film_a_hot_bout_and_put_the_phone_away() {
         r.clean("film");
     }
     println!("{most} phones at once, {ahead} of them in front of the player");
-    assert!(most >= 5 && ahead >= 2, "nobody would notice: {most}, {ahead}");
+    assert!((3..=4).contains(&most) && ahead >= 2, "nobody would notice: {most}, {ahead}");
 }
 
 /// Seen once in the game: both heard no order for forty seconds, and one of them lost for it. They are set up anew, and when
@@ -2980,13 +2982,29 @@ fn it_plays_by_itself() {
         r.show.auto(DT, &mut input, &mut set);
         r.set.shirt_off = set.shirt_off;
         r.input(input);
-        if r.show.log.iter().any(|l| l.starts_with("[TEST] fertig")) {
+        if r.show.log.iter().any(|l| l.starts_with("[TEST] fertig") || l.contains("FERTIG")) {
             break;
         }
     }
     let told: Vec<_> = r.show.log.iter().filter(|l| l.starts_with("[TEST]")).collect();
     println!("{told:#?}");
-    assert!(told.iter().any(|l| l.contains("fertig")) && !told.iter().any(|l| l.contains("FEHLER")));
+    assert!(told.iter().any(|l| l.to_lowercase().contains("fertig")) && !told.iter().any(|l| l.contains("FEHLER")));
+}
+
+/// What Crane wrote can be read again: numbered, kept over a restart, the last twelve.
+#[test]
+fn what_crane_wrote_is_kept() {
+    let mut c = career::Career::default();
+    for k in 1..=15 {
+        c.letter(&format!("letter {k}"));
+    }
+    assert_eq!((c.letters.len(), c.letters[0].clone(), c.letters[11].0), (12, (4, "letter 4".to_owned()), 15));
+    let mut r = Rig::new("letters");
+    r.show.career.letters = c.letters;
+    let v: serde_json::Value = serde_json::from_str(&r.show.letters(14)).unwrap();
+    let items = v["payload"]["items"].as_array().unwrap();
+    assert!(v["name"] == "cage_nights:letters" && items.len() == 12 && items[10]["old"] == true && items[11]["old"] == false);
+    assert_eq!(r.show.last_letter(), 15);
 }
 
 /// A parked car stood in the fence. Everything the street is filled with goes, whatever is the player's or needed stays.
@@ -3004,7 +3022,7 @@ fn the_place_is_clear_of_cars() {
         }
     };
     car(9001, 2, [3.4, 0.5], 0);
-    car(9002, 5, [-9.0, 4.0], 0);
+    car(9002, 12, [-9.0, 4.0], 0);
     car(9003, 2, [5.0, -3.0], 0);
     car(9004, 2, [-4.0, -4.0], 0);
     car(9005, 7, [6.0, 6.0], 0);
@@ -3021,7 +3039,7 @@ fn the_place_is_clear_of_cars() {
     // One that comes later goes as well.
     r.w.borrow_mut().things.insert(9010, World::thing(0xCA4, true, [c[0] + 4.0, c[1], c[2] + 0.7], 0.0));
     r.w.borrow_mut().traffic.insert(9010, (2, 0));
-    r.run(3.0);
+    r.run(6.0);
     assert!(!r.w.borrow().traffic.contains_key(&9010));
     r.w.borrow_mut().me().at[0] += 900.0;
     r.run(6.0);

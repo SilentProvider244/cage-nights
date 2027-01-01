@@ -46,7 +46,8 @@ impl Room {
         self.next -= dt;
         let Some(who) = near.filter(|_| self.next <= 0.0) else { return };
         let first = self.looked.is_none();
-        self.next = if self.age < 8.0 { 0.5 } else { 2.0 };
+        // The game makes a list every time it is asked: often at first, then only now and then.
+        self.next = if self.age < 4.0 { 0.5 } else { 5.0 };
         self.looked.get_or_insert(0.0);
         let mut now = 0;
         let mine = game.cars_of_the_player();
@@ -56,17 +57,18 @@ impl Room {
             if far > AROUND || (at[2] - ring.centre[2]).abs() > 4.0 || ours.contains(&v) || self.stays.contains(&v) {
                 continue;
             }
+            let kind = game.kept_for(v);
             let why = if mine.contains(&v) {
                 Some("the player drove it last")
             } else if game.personal(v) {
                 Some("the player's own")
-            } else if !game.just_traffic(v) {
+            } else if matches!(kind, None | Some(7 | 8)) {
                 Some("the game needs it")
             } else {
                 None
             };
             if let Some(why) = why {
-                self.notes.push(format!("a car stays, {far:.0} m from the middle: {why}"));
+                self.notes.push(format!("a car stays, {far:.0} m from the middle, kind {kind:?}: {why}"));
                 self.stays.push(v);
                 continue;
             }
@@ -81,6 +83,9 @@ impl Room {
             }
             game.keep(v);
             game.delete_vehicle(v);
+            if first {
+                self.notes.push(format!("a car goes, {far:.0} m from the middle, kind {kind:?}, really gone: {}", !game.exists(v)));
+            }
             now += 1;
         }
         self.gone += now;

@@ -49,14 +49,16 @@ impl Mood {
         yes
     }
 
-    /// How many of so many people hold up a phone right now: a sixth, a quarter, and at most a third of them.
+    /// How many of so many people hold up a phone right now: a sixth, a quarter, and at most a third of them, but never more
+    /// than four. Ten of them cost three pictures a second where the game has thirty-five.
     pub fn filming(&self, crowd: usize) -> usize {
-        match self.heat {
+        let n = match self.heat {
             h if h < FILMING => 0,
             h if h < 0.5 => (crowd / 6).max(2).min(crowd / 3),
             h if h < 0.75 => (crowd / 4).max(2).min(crowd / 3),
             _ => crowd / 3,
-        }
+        };
+        n.min(4)
     }
 }
 
@@ -103,6 +105,6 @@ mod tests {
         for _ in 0..12 {
             m.tick(1.0, Some([0.3, 0.4]));
         }
-        assert!(m.filming(14) >= 2, "a close finish is worth it");
+        assert!(m.filming(14) >= 2 && m.filming(30) <= 4, "a close finish is worth it");
     }
 }

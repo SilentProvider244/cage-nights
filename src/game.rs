@@ -432,9 +432,9 @@ impl Game {
         [BLIP_PERSONAL, 0].into_iter().any(|s| self.call(&c::GET_BLIP_FROM_ENTITY, &[h.0[0], h.0[1], s as u64]).is_some_and(|r| r[0] as u32 != 0))
     }
 
-    /// Made by the game to fill the streets: 1 to 5 are parked and driving ones. Missions, deliveries and mods have others.
-    pub fn just_traffic(&mut self, h: Handle) -> bool {
-        self.call(&c::GET_ENTITY_POPULATION_TYPE, &h.0).is_some_and(|r| (1..=5).contains(&(r[0] as u32)))
+    /// What the game keeps somebody or something for: 7 is a mission's, 8 was ordered by the player.
+    pub fn kept_for(&mut self, h: Handle) -> Option<u32> {
+        self.call(&c::GET_ENTITY_POPULATION_TYPE, &h.0).map(|r| r[0] as u32)
     }
 
     pub fn in_seat(&mut self, h: Handle, seat: i32) -> Option<Handle> {
@@ -865,6 +865,13 @@ impl Game {
         }
     }
 
+    /// A light without a lamp, this frame.
+    pub fn shine(&mut self, at: V3, range: f32, strength: f32) {
+        if sane(at) {
+            self.call(&c::DRAW_LIGHT_WITH_RANGE, &[xy(at), f(at[2]), 255, 240, 220, f(range), f(strength)]);
+        }
+    }
+
     /// A small warm light over somebody who is to be found at night.
     pub fn glow(&mut self, at: V3) {
         if sane(at) {
@@ -1076,6 +1083,42 @@ impl Game {
     pub fn show(&mut self, h: Handle) {
         self.call(&c::SET_ENTITY_VISIBLE, &[h.0[0], h.0[1], 1]);
         self.call(&c::SET_ENTITY_ALPHA, &[h.0[0], h.0[1], 255, 0]);
+    }
+
+    /// Ways that may keep somebody from flinching, to be tried out.
+    #[cfg(feature = "auto")]
+    pub fn unmoved(&mut self, h: Handle, way: usize, on: bool) {
+        let [a, b] = h.0;
+        match way {
+            1 => drop(self.call(&c::BLOCK_PED_REACTIONS, &[a, b, on as u64])),
+            2 => drop(self.call(&c::SET_ENTITY_PROOFS, &[a, b, 16, on as u64])),
+            3..=6 => {
+                for flag in (way as u64 - 3) * 8..(way as u64 - 2) * 8 {
+                    self.call(if on { &c::MELEE_REACTION_FLAG } else { &c::CLEAR_MELEE_FLAG }, &[a, b, flag]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(feature = "auto")]
+    pub fn no_shadow(&mut self, h: Handle) {
+        self.call(&c::SUPPRESS_SHADOW, &[h.0[0], h.0[1], 1]);
+    }
+
+    #[cfg(feature = "auto")]
+    pub fn intensity(&mut self, h: Handle, how: f32) {
+        self.call(&c::SET_LIGHTS_INTENSITY, &[h.0[0], h.0[1], f(how)]);
+    }
+
+    #[cfg(feature = "auto")]
+    pub fn hide(&mut self, h: Handle) {
+        self.call(&c::SET_ENTITY_VISIBLE, &[h.0[0], h.0[1], 0]);
+    }
+
+    #[cfg(feature = "auto")]
+    pub fn dark(&mut self, h: Handle, dark: bool) {
+        self.call(&c::SET_ENTITY_LIGHTS, &[h.0[0], h.0[1], !dark as u64]);
     }
 
     pub fn visible(&mut self, h: Handle) -> bool {

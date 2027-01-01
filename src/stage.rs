@@ -297,6 +297,23 @@ pub struct Stage {
     pub small: bool,
     /// Cars park at the cage.
     pub parking: bool,
+    /// For measuring: no light of ours.
+    #[cfg(feature = "auto")]
+    pub no_light: bool,
+    /// For measuring: so many people, of so many kinds.
+    #[cfg(feature = "auto")]
+    pub try_crowd: Option<(usize, usize)>,
+    /// For measuring: how many lamps at most, whether the other things and the fence are there.
+    #[cfg(feature = "auto")]
+    pub try_things: Option<(usize, bool, bool)>,
+    /// For measuring: height, range and strength of a light where each lamp stands, and of one over the cage.
+    #[cfg(feature = "auto")]
+    pub try_light: Option<[f32; 5]>,
+    /// For measuring: the boards throw no shadow.
+    #[cfg(feature = "auto")]
+    pub try_shadowless: bool,
+    /// Where the lamps of the place stand.
+    lights: Vec<V3>,
     room: crate::room::Room,
     /// Places our cars have to keep clear of, until they are looked for.
     to_park: Option<(Vec<V3>, usize)>,
@@ -345,6 +362,13 @@ fn standing(p: V3) -> V3 {
 }
 
 /// The same spot, or the nearest one that far inside the fence.
+/// A step and a half away from the other one, but never into the fence.
+fn step_back(ring: Ring, at: V3, foe: V3) -> V3 {
+    let d = flat(at, foe).max(0.1);
+    let to = [at[0] + (at[0] - foe[0]) / d * 1.5, at[1] + (at[1] - foe[1]) / d * 1.5, at[2]];
+    hold_in(ring, to, 0.7)
+}
+
 /// From a place at the fence to one further along it and nearer to the middle. `None`: they do not stand at the fence.
 fn way_out(ring: Ring, at: V3, foe: V3) -> Option<V3> {
     if ring.inside(at, -0.9) {
@@ -699,7 +723,19 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, covered: 0.0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, patience: [1.3; 2], went_in: 0, covered: 0.0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false,
+            #[cfg(feature = "auto")]
+            no_light: false,
+            #[cfg(feature = "auto")]
+            try_crowd: None,
+            #[cfg(feature = "auto")]
+            try_things: None,
+            #[cfg(feature = "auto")]
+            try_light: None,
+            #[cfg(feature = "auto")]
+            try_shadowless: false,
+            lights: Vec::new(),
+            room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -760,11 +796,20 @@ impl Stage {
         self.room.begin(game, ring);
         self.player = Some(Player { h, health: game.health(h).max(1) });
         self.corners = corners(door, door + std::f32::consts::PI);
-        self.lamps = place.is_some_and(|p| p.things.iter().any(|t| t.0 == LAMP));
+        self.lights = place.map_or(Vec::new(), |p| p.things.iter().filter(|t| t.0 == LAMP).map(|t| t.1).collect());
+        self.lamps = !self.lights.is_empty();
+        #[cfg(feature = "auto")]
+        if self.try_things.is_some_and(|t| t.0 == 0) {
+            self.lamps = false;
+        }
         let job = |what, model, at, heading| Job { what, model, at, heading, t: 0.0, asked: false, before: Vec::new(), tries: 0, ticket: None, got: None };
         let mut doctor_at: Option<V3> = None;
         self.panic = None;
-        if !self.put_fence(game, ring, BOARDS[0]) {
+        #[cfg(feature = "auto")]
+        let fence = self.try_things.is_none_or(|t| t.2);
+        #[cfg(not(feature = "auto"))]
+        let fence = true;
+        if fence && !self.put_fence(game, ring, BOARDS[0]) {
             self.notes.push("no fence board fits, the crowd is the wall".into());
         }
         if let Some(p) = place {
@@ -796,7 +841,18 @@ impl Stage {
         }
         let size = place.map_or(14, |p| p.crowd);
         let size = if self.small { size.div_ceil(2) } else { size };
-        let faces = crowd();
+        #[cfg(feature = "auto")]
+        let size = self.try_crowd.map_or(size, |t| t.0);
+        #[cfg_attr(not(feature = "auto"), allow(unused_mut))]
+        let mut faces = crowd();
+        #[cfg(feature = "auto")]
+        if let Some((_, kinds)) = self.try_crowd {
+            for k in 0..kinds.min(faces.len()) {
+                let j = k + self.rng.below(faces.len() - k);
+                faces.swap(k, j);
+            }
+            faces.truncate(kinds.max(1));
+        }
         for i in 0..size {
             // The way to the door stays free.
             let a = door + 0.6 + (std::f32::consts::TAU - 1.2) * (i as f32 + 0.5) / size as f32;
@@ -818,7 +874,16 @@ impl Stage {
             // Once the place is clear.
             self.to_park = Some((taken, pick));
         }
+        #[cfg(feature = "auto")]
+        let mut lamps = 0;
         for (model, at, heading) in place.map_or(&[][..], |p| p.things) {
+            #[cfg(feature = "auto")]
+            if let Some((most, others, _)) = self.try_things {
+                lamps += (*model == LAMP) as usize;
+                if if *model == LAMP { lamps > most } else { !others } {
+                    continue;
+                }
+            }
             self.want(game, *model);
             self.jobs.push_back(Job { tries: 1, ..job(What::Prop, *model, *at, *heading) });
         }
@@ -1263,6 +1328,10 @@ impl Stage {
                 }
                 self.fence.push(h);
                 if matches!(job.what, What::Panel(_) | What::Gate(_)) {
+                    #[cfg(feature = "auto")]
+                    if self.try_shadowless {
+                        game.no_shadow(h);
+                    }
                     self.boards += 1;
                     if !self.jobs.iter().any(|j| matches!(j.what, What::Panel(_) | What::Gate(_))) {
                         self.notes.push(format!("cage up: {} boards, {} ordered again", self.boards, self.lost_orders));
@@ -1537,13 +1606,13 @@ impl Stage {
         let Some(p) = self.who(side) else { return };
         p.calm = 0.0;
         // With the back to the fence they slip out along it first, past the side where the other one does not stand.
+        // Everywhere else it is a step back, out of reach: what is thrown then goes past, and everybody sees why.
         let Some((ring, at, foe)) = ring.zip(game.position(p.h)).zip(foe).map(|((r, a), f)| (r, a, f)) else { return };
-        if let Some(to) = way_out(ring, at, foe) {
-            game.walk(p.h, standing(to), 2.4, 900);
-            p.calm = 0.9;
-            self.covered += 0.5;
-            self.notes.push(format!("{side:?} slips away from the fence"));
-        }
+        let (to, how) = way_out(ring, at, foe).map_or_else(|| (step_back(ring, at, foe), "steps back"), |to| (to, "slips away from the fence"));
+        game.walk(p.h, standing(to), 2.4, 900);
+        // Into it again as soon as they are out of the flinch and have their distance.
+        (p.calm, p.closing, p.apart) = (1.0, false, 0.0);
+        self.notes.push(format!("{side:?} {how}"));
     }
 
     /// Every frame of a fight.
@@ -1707,6 +1776,25 @@ impl Stage {
             game.no_incidents_now();
             game.street_stays_calm();
         }
+        #[cfg(feature = "auto")]
+        if let (Some([high, range, strength, over, middle]), Some(ring)) = (self.try_light, self.ring) {
+            self.lamps = true;
+            for l in self.lights.clone() {
+                // A little towards the cage, as a lamp shines.
+                let k = 1.5 / flat(l, ring.centre).max(1.5);
+                game.shine([l[0] + (ring.centre[0] - l[0]) * k, l[1] + (ring.centre[1] - l[1]) * k, l[2] + high], range, strength);
+            }
+            game.shine([ring.centre[0], ring.centre[1], ring.centre[2] + 5.5], over, middle);
+            for h in self.fence.clone() {
+                if game.model(h) == LAMP {
+                    game.intensity(h, 0.0);
+                }
+            }
+        }
+        #[cfg(feature = "auto")]
+        if self.no_light {
+            self.lit = false;
+        }
         if let Some(ring) = self.ring.filter(|_| self.lit && !self.lamps) {
             game.lamp([ring.centre[0], ring.centre[1], ring.centre[2] + 5.0]);
         }
@@ -1849,17 +1937,40 @@ impl Stage {
         self.crowd.len()
     }
 
-    /// So many of the crowd hold up a phone. Whoever does already goes on. Of the new ones every other stands where the
+    /// For measuring: everything stands, nobody is on the way, nobody films.
+    #[cfg(feature = "auto")]
+    pub fn settled(&self) -> bool {
+        (self.boards > 0 || self.try_things.is_some_and(|t| !t.2)) && self.jobs.is_empty() && (self.crowd.len() > 8 || self.try_crowd.is_some()) && self.films.is_empty() && self.room.ready()
+    }
+
+    /// For measuring: one kind of things is not drawn. They stay where they are.
+    #[cfg(feature = "auto")]
+    pub fn leave_out(&mut self, game: &mut Game, what: &str) {
+        for h in self.crowd.clone() {
+            if what == "crowd" { game.hide(h) } else { game.show(h) }
+        }
+        for h in self.fence.clone() {
+            let model = game.model(h);
+            if what == "fence" && BOARDS.contains(&model) { game.hide(h) } else { game.show(h) }
+            if model == LAMP {
+                game.dark(h, what == "lights");
+            }
+        }
+        self.no_light = what == "lights";
+    }
+
+    /// So many of the crowd hold up a phone. Whoever does already goes on. The new ones stand where the
     /// player looks, or nobody would notice; the rest is picked by chance.
     pub fn phones_up(&mut self, game: &mut Game, want: usize) {
         while self.films.len() < want.min(self.crowd.len()) {
-            let ahead = if self.films.len() % 2 == 0 { self.in_view(game) } else { None };
+            // Where the player looks: there are few of them, and they are to be seen.
+            let ahead = self.in_view(game);
             let mut i = ahead.unwrap_or_else(|| self.rng.below(self.crowd.len()));
             while self.films.iter().any(|f| f.0 == i) {
                 i = (i + 1) % self.crowd.len();
             }
             game.scenario(self.crowd[i], FILMS);
-            self.films.push((i, 18.0 + 12.0 * self.rng.unit()));
+            self.films.push((i, 10.0 + 8.0 * self.rng.unit()));
             self.notes.push(format!("somebody films it, {} now", self.films.len()));
         }
     }

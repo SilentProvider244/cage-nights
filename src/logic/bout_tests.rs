@@ -95,7 +95,8 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
         meddle(t, &mut look);
         for e in b.tick(DT, &look) {
             match e {
-                Event::Covers(_, t) => rests = t,
+                // No punch for a moment, and then they are out of reach.
+                Event::Covers(_, t) => (rests, moving) = (t, t + 0.5),
                 Event::Strike(Side::B, _) if w.deaf && flinch > 0.0 => {}
                 Event::Strike(s, _) if rng.chance(w.obeys) => {
                     swing[s.i()] = 0.75;

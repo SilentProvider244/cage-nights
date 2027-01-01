@@ -24,8 +24,15 @@ pub struct Auto {
     helped: u32,
     dry: f32,
     drawn: u32,
+    /// For measuring: the cage stays away for now, when the last frame was, and how long each of them took.
+    pub no_cage: bool,
+    frame: Option<std::time::Instant>,
+    frames: Vec<f32>,
+    running: bool,
     part: f32,
     near: f32,
+    reacts: f32,
+    starts: u32,
     far: bool,
     turn: bool,
     /// Which button hits, and whether the game showed a blow for it.
@@ -42,7 +49,7 @@ pub struct Auto {
 impl Default for Auto {
     fn default() -> Self {
         Self {
-            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, part: 0.0, near: 0.0, far: false, turn: false, key: 0, hits: [0; 3],
+            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, no_cage: matches!(PLAN, Some("bench" | "crowd")), frame: None, frames: Vec::new(), running: false, part: 0.0, near: 0.0, reacts: 0.0, starts: 0, far: false, turn: false, key: 0, hits: [0; 3],
             walked: false, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
@@ -59,7 +66,7 @@ impl Show {
             return;
         }
         (set.cars, set.camera) = (true, true);
-        if PLAN == Some("compare") {
+        if matches!(PLAN, Some("compare" | "flinch")) {
             // Has to last.
             set.hurt = 0.3;
         }
@@ -67,6 +74,18 @@ impl Show {
         if PLAN == Some("scout") {
             set.any_hour = true;
             self.scout(&mut a, me, dt);
+            self.auto = a;
+            return;
+        }
+        if PLAN == Some("crowd") {
+            set.cars = false;
+            self.bench_crowd(&mut a);
+            self.auto = a;
+            return;
+        }
+        if PLAN == Some("bench") {
+            set.cars = false;
+            self.bench(&mut a);
             self.auto = a;
             return;
         }
@@ -332,6 +351,56 @@ impl Show {
         false
     }
 
+    /// The button is hammered all the time. One way after the other to keep the opponent from flinching, and what came of it.
+    fn auto_flinch(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
+        const WAYS: [&str; 8] = ["nichts", "Reaktionen sperren", "Schutz vor Nahkampf", "Merker 0 bis 7", "Merker 8 bis 15", "Merker 16 bis 23", "Merker 24 bis 31", "nichts, noch einmal"];
+        let Some(name) = WAYS.get(a.key) else { return };
+        // Nobody falls, and no cover of the mod comes in between.
+        if let Some(b) = self.bout.as_mut() {
+            b.c[0].hp = b.c[0].max;
+            b.c[1].hp = b.c[1].max;
+            b.never_covers();
+        }
+        if a.part == 0.0 {
+            self.game.unmoved(foe, a.key, true);
+        }
+        a.part += dt;
+        let (blow, react) = self.game.melee(foe);
+        if far < 1.9 {
+            a.near += dt;
+            a.reacts += if react { dt } else { 0.0 };
+            a.starts += (react && !a.turn) as u32;
+        }
+        a.turn = react;
+        a.hits[1] += (blow && !a.walked) as u32;
+        a.walked = blow;
+        let mine = self.game.melee(me).0;
+        a.hits[2] += (mine && !a.far) as u32;
+        a.far = mine;
+        if far > 1.5 {
+            if a.step <= 0.0 && let Some(to) = self.game.position(foe) {
+                a.step = 0.5;
+                self.game.walk(me, to, 2.4, 900);
+            }
+        } else if a.punch <= 0.0 {
+            a.punch = 0.6;
+            a.hits[0] += 1;
+        }
+        if a.punch > 0.45 {
+            self.game.press(if a.hits[0] % 2 == 0 { "INPUT_MELEE_ATTACK_LIGHT" } else { "INPUT_ATTACK" });
+        }
+        if a.part > 15.0 {
+            self.game.unmoved(foe, a.key, false);
+            let landed = self.bout.as_ref().map_or(0, |b| b.c[0].landed);
+            self.test(format!("Zucken {name}: {} Zuckungen, {:.0} % der {:.0} s in Reichweite, {} Schlaege und {} Treffer der Figur bei {} Tasten, {} Schlaege des Gegners", a.starts, a.reacts / a.near.max(0.1) * 100.0, a.near, a.hits[2], landed - a.felt.min(landed), a.hits[0], a.hits[1]));
+            (a.part, a.near, a.reacts, a.starts, a.hits, a.felt) = (0.0, 0.0, 0.0, 0, [0; 3], landed);
+            a.key += 1;
+            if a.key == WAYS.len() {
+                self.test("FERTIG".into());
+            }
+        }
+    }
+
     /// In one and the same fight: thirty seconds without a gun, then one is drawn, the mod puts it away, and it is counted
     /// again, and so on. Only the time within reach counts.
     fn auto_compare(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
@@ -384,6 +453,130 @@ impl Show {
             ));
             (a.part, a.near, a.hits, a.drawn, a.walked) = (0.0, 0.0, [0; 3], 0, false);
             a.key += 1;
+        }
+    }
+
+    /// The cage is built anew with another crowd every time: what nobody sees may still cost something.
+    fn bench_crowd(&mut self, a: &mut Auto) {
+        // Whether the lamps shine themselves or a light without shadow does, and whether the boards throw a shadow. There and back again.
+        const LIGHT: Option<[f32; 5]> = Some([4.5, 30.0, 200.0, 14.0, 60.0]);
+        const PARTS: [(&str, Option<(Option<[f32; 5]>, bool)>); 9] = [
+            ("wie bisher", Some((None, false))), ("Lampen an, Zaun ohne Schatten", Some((None, true))), ("eigenes Licht", Some((LIGHT, false))), ("eigenes Licht, Zaun ohne Schatten", Some((LIGHT, true))),
+            ("ohne Käfig", None), ("eigenes Licht, Zaun ohne Schatten 2", Some((LIGHT, true))), ("eigenes Licht 2", Some((LIGHT, false))), ("Lampen an, Zaun ohne Schatten 2", Some((None, true))), ("wie bisher 2", Some((None, false))),
+        ];
+        const LONG: f32 = if cfg!(test) { 0.1 } else { 18.0 };
+        const FIRST: f32 = if cfg!(test) { 0.02 } else { 5.0 };
+        let Some((name, things)) = PARTS.get(a.key).copied() else { return };
+        let ms = a.frame.replace(std::time::Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+        self.side_wait = 99.0;
+        a.no_cage = things.is_none();
+        self.stage.try_things = things.map(|_| (9, true, true));
+        self.stage.try_light = things.and_then(|t| t.0);
+        self.stage.try_shadowless = things.is_some_and(|t| t.1);
+        if !a.running {
+            a.t += ms / 1000.0;
+            let ready = if things.is_none() { self.in_view > 0.0 && !self.stage.up() } else { self.stage.settled() };
+            if ready && (cfg!(test) || a.t > 6.0) || a.t > 40.0 {
+                if !ready {
+                    self.test(format!("FEHLER Messung {name}: nicht bereit, {:?}", self.stage.count()));
+                }
+                if let Some(me) = self.game.player() {
+                    self.game.place(me, [-1067.7, 248.6, 3.1], std::f32::consts::PI);
+                }
+                (a.running, a.part, a.t) = (true, 0.0, 0.0);
+                a.frames.clear();
+            }
+            return;
+        }
+        a.part += ms / 1000.0;
+        if a.part > FIRST {
+            a.frames.push(ms);
+        }
+        if a.part < LONG {
+            return;
+        }
+        self.measured(a, name);
+        // Down with it, the next one has other people.
+        self.finish("measured");
+        (a.key, a.running) = (a.key + 1, false);
+        if a.key == PARTS.len() {
+            self.test("FERTIG".into());
+        }
+    }
+
+    fn measured(&mut self, a: &mut Auto, name: &str) {
+        let mut f = std::mem::take(&mut a.frames);
+        f.sort_by(f32::total_cmp);
+        let (n, sum) = (f.len().max(1) as f32, f.iter().sum::<f32>().max(0.001));
+        let at = |share: f32| f.get(((n * share) as usize).min(f.len().saturating_sub(1))).copied().unwrap_or(0.0);
+        let memory = std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten().filter_map(|d| std::fs::read_to_string(d.path().join("device/mem_info_vram_used")).ok()?.trim().parse::<u64>().ok()).max().unwrap_or(0);
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.test(format!("Messung {name}: {:.1} Bilder/s, Mitte {:.1} ms, 99 % unter {:.1} ms, langsamstes {:.1} ms, {} Bilder, Grafikspeicher {:.1} GB, {:?}, Zeit {clock}", n * 1000.0 / sum, at(0.5), at(0.99), at(1.0), f.len(), memory as f64 / 1e9, self.stage.count()));
+    }
+
+    /// What costs the pictures: always from the same spot, one kind of things after the other is not drawn.
+    fn bench(&mut self, a: &mut Auto) {
+        const PARTS: [(&str, &str); 9] = [
+            ("ohne Käfig", ""), ("alles an", ""), ("ohne Zuschauer", "crowd"), ("ohne Zaun", "fence"), ("ohne Lichter", "lights"), ("zehn filmen", ""),
+            ("alles an, noch einmal", ""), ("von aussen, alles an", ""), ("von aussen, zwei boxen", ""),
+        ];
+        // Seconds of a part, and how many of them are thrown away.
+        const LONG: f32 = if cfg!(test) { 0.1 } else { 20.0 };
+        const FIRST: f32 = if cfg!(test) { 0.02 } else { 5.0 };
+        let Some((name, out)) = PARTS.get(a.key).copied() else { return };
+        let ms = a.frame.replace(std::time::Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+        a.no_cage = a.key == 0;
+        // Two strangers only at the very end.
+        if a.key < 8 {
+            self.side_wait = 99.0;
+        } else if self.side_wait > 2.0 {
+            self.side_wait = 1.0;
+        }
+        if !a.running {
+            let ready = match a.key {
+                0 => self.in_view > 0.0,
+                8 => self.mode == Mode::Fight,
+                _ => self.stage.settled(),
+            };
+            a.t += ms / 1000.0;
+            if ready && (a.key > 0 || cfg!(test) || a.t > 8.0) || a.t > 70.0 {
+                if !ready {
+                    self.test(format!("FEHLER Messung {name}: nicht bereit, {:?}, {:?}", self.mode, self.stage.count()));
+                }
+                if a.key > 0 {
+                    self.stage.leave_out(&mut self.game, out);
+                }
+                if a.key == 5 {
+                    self.stage.phones_up(&mut self.game, 10);
+                }
+                // In the middle of the cage, where the fight is, then from Crane's side.
+                if let Some(me) = self.game.player().filter(|_| matches!(a.key, 0 | 7)) {
+                    self.game.place(me, if a.key == 0 { [-1067.7, 248.6, 3.1] } else { [-1068.6, 255.0, 3.1] }, std::f32::consts::PI);
+                }
+                (a.running, a.part, a.t) = (true, 0.0, 0.0);
+                a.frames.clear();
+            }
+            return;
+        }
+        a.part += ms / 1000.0;
+        if a.part > FIRST {
+            a.frames.push(ms);
+        }
+        if a.part < LONG {
+            return;
+        }
+        let mut f = std::mem::take(&mut a.frames);
+        f.sort_by(f32::total_cmp);
+        let (n, sum) = (f.len().max(1) as f32, f.iter().sum::<f32>().max(0.001));
+        let at = |share: f32| f.get(((n * share) as usize).min(f.len().saturating_sub(1))).copied().unwrap_or(0.0);
+        let memory = std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten().filter_map(|d| std::fs::read_to_string(d.path().join("device/mem_info_vram_used")).ok()?.trim().parse::<u64>().ok()).max().unwrap_or(0);
+        self.test(format!("Messung {name}: {:.1} Bilder/s, Mitte {:.1} ms, 99 % unter {:.1} ms, langsamstes {:.1} ms, {} Bilder, Grafikspeicher {:.1} GB, {:?}", n * 1000.0 / sum, at(0.5), at(0.99), at(1.0), f.len(), memory as f64 / 1e9, self.stage.count()));
+        if a.key > 0 {
+            self.stage.leave_out(&mut self.game, "");
+        }
+        (a.key, a.running) = (a.key + 1, false);
+        if a.key == PARTS.len() {
+            self.test("FERTIG".into());
         }
     }
 
@@ -481,6 +674,10 @@ impl Show {
         if (a.fights / 5.0) as u32 != ((a.fights - dt) / 5.0) as u32 {
             let armed = self.game.armed(me);
             self.test(format!("Abstand {far:.1} m, bewaffnet {armed}, hingeschickt {}, Schläge je Taste {:?}", self.stage.went_in, a.hits));
+        }
+        if what == "flinch" {
+            self.auto_flinch(a, me, foe, far, dt);
+            return;
         }
         if what == "compare" {
             self.auto_compare(a, me, foe, far, dt);

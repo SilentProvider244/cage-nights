@@ -179,6 +179,16 @@ struct Ids {
     blows: Option<ConfigId>,
 }
 
+/// What the script for the phone is told.
+#[derive(Default)]
+struct Phone {
+    next: Option<String>,
+    /// The last letter from before this start, and the last one that was handed over.
+    known: Option<u32>,
+    last: u32,
+    ago: f32,
+}
+
 struct Shared {
     host: Host,
     config: Config,
@@ -197,6 +207,7 @@ struct Shared {
     /// The player is in a fight of ours, and who has been told.
     fights: AtomicBool,
     word: Mutex<word::Word>,
+    phone: Mutex<Phone>,
     vise: Mutex<Option<(usize, u64)>>,
     data: PathBuf,
 }
@@ -272,6 +283,17 @@ impl Shared {
             self.host.toast(&own("Cage Nights stopped. Your money goes back."), 6000);
         }
         self.fights.store(show.0.in_a_fight() && !self.off.load(Ordering::Relaxed), Ordering::Relaxed);
+        {
+            // At once when he wrote, and every now and then, should the script have been loaded anew.
+            let mut p = lock(&self.phone);
+            p.ago += dt as f32;
+            let last = show.0.last_letter();
+            let first = p.known.is_none();
+            let known = *p.known.get_or_insert(last);
+            if first || last != p.last || p.ago > 20.0 {
+                (p.next, p.ago, p.last) = (Some(show.0.letters(known)), 0.0, last);
+            }
+        }
         if show.0.boxing() {
             record::keep_clean();
         }
@@ -445,11 +467,12 @@ impl NativeMod for CageNights {
             off: AtomicBool::new(false),
             fights: AtomicBool::new(false),
             word: Mutex::new(word::Word::default()),
+            phone: Mutex::new(Phone::default()),
             vise: Mutex::new(None),
             data: PathBuf::from(host.data_dir()),
         });
         *lock(&CURRENT) = Some(shared.clone());
-        Ok(Self { shared, bridge: ViseBridgeMod::build(host, "cage-nights", Some(vise_init), Some(vise_shutdown), None, None), waited: Mutex::new(0.0) })
+        Ok(Self { shared, bridge: ViseBridgeMod::build(host, "cage-nights", Some(vise_init), Some(vise_shutdown), Some("scripts"), None), waited: Mutex::new(0.0) })
     }
 
     fn register(&self, host: Host) -> Result<(), String> {
@@ -503,6 +526,8 @@ impl NativeMod for CageNights {
         if said.is_some_and(|s| (s == word::ON) != was) {
             self.shared.log(if was { "other mods told: no fight any more" } else { "other mods told: a fight is on" });
         }
+        let letters = lock(&self.shared.phone).next.take();
+        self.shared.tell(letters.as_deref());
         // Without VISE nothing would ever happen: say so once instead of staying silent.
         if !player_ready || self.shared.ticks.load(Ordering::Relaxed) > 0 {
             return;

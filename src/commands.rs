@@ -95,6 +95,18 @@ pub const IS_POSITION_OCCUPIED: Cmd = Cmd { name: "MISC::IS_POSITION_OCCUPIED", 
 pub const SET_VEHICLE_ON_GROUND: Cmd = Cmd { name: "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", hash: 0xFE1F80AD8D9CCCDA, cells: 5 };
 pub const IS_VEHICLE_ON_ALL_WHEELS: Cmd = Cmd { name: "VEHICLE::IS_VEHICLE_ON_ALL_WHEELS", hash: 0xD69AB11FF2A2EE6A, cells: 2 };
 #[cfg(feature = "auto")]
+pub const SUPPRESS_SHADOW: Cmd = Cmd { name: "OBJECT::SET_ENTITY_FLAG_SUPPRESS_SHADOW", hash: 0x022B466821EE9130, cells: 3 };
+#[cfg(feature = "auto")]
+pub const SET_LIGHTS_INTENSITY: Cmd = Cmd { name: "GRAPHICS::_SET_LIGHTS_INTENSITY_FOR_ENTITY", hash: 0x53A80D1BF83F0785, cells: 3 };
+#[cfg(feature = "auto")]
+pub const BLOCK_PED_REACTIONS: Cmd = Cmd { name: "PED::_SET_BLOCK_PED_REACTIONS", hash: 0xB60F8316E79B116D, cells: 3 };
+#[cfg(feature = "auto")]
+pub const SET_ENTITY_PROOFS: Cmd = Cmd { name: "ENTITY::SET_ENTITY_PROOFS", hash: 0x9076F4470511F663, cells: 4 };
+#[cfg(feature = "auto")]
+pub const MELEE_REACTION_FLAG: Cmd = Cmd { name: "PED::_SET_PED_MELEE_REACTION_FLAG", hash: 0xA57AD1B55EB4E1D8, cells: 3 };
+#[cfg(feature = "auto")]
+pub const CLEAR_MELEE_FLAG: Cmd = Cmd { name: "PED::_CLEAR_PED_MELEE_RESPONSE_FLAG", hash: 0xCF589DFC76C97EBE, cells: 3 };
+#[cfg(feature = "auto")]
 pub const GET_SELECTED_PED_WEAPON: Cmd = Cmd { name: "WEAPON::GET_SELECTED_PED_WEAPON", hash: 0xA8FED2547BDA3A0F, cells: 2 };
 #[cfg(feature = "auto")]
 pub const GET_BEST_PED_WEAPON: Cmd = Cmd { name: "WEAPON::GET_BEST_PED_WEAPON", hash: 0x7477751D7B7C1671, cells: 4 };
@@ -262,6 +274,18 @@ pub const ALL: &[&Cmd] = &[
     &IS_POSITION_OCCUPIED,
     &SET_VEHICLE_ON_GROUND,
     &IS_VEHICLE_ON_ALL_WHEELS,
+    #[cfg(feature = "auto")]
+    &SUPPRESS_SHADOW,
+    #[cfg(feature = "auto")]
+    &SET_LIGHTS_INTENSITY,
+    #[cfg(feature = "auto")]
+    &BLOCK_PED_REACTIONS,
+    #[cfg(feature = "auto")]
+    &SET_ENTITY_PROOFS,
+    #[cfg(feature = "auto")]
+    &MELEE_REACTION_FLAG,
+    #[cfg(feature = "auto")]
+    &CLEAR_MELEE_FLAG,
     #[cfg(feature = "auto")]
     &GET_SELECTED_PED_WEAPON,
     #[cfg(feature = "auto")]

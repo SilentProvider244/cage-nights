@@ -19,6 +19,8 @@ const UNHEARD_PRESSED: f32 = 0.4;
 const ENOUGH: u32 = 3;
 /// Blows closer together than this are a flurry (seconds), and from the fourth on there is less behind them.
 const FLURRY: f32 = 1.1;
+/// No longer than this may a button do nothing: more than that feels broken.
+const COVER: f32 = 0.8;
 /// Closer together than this: the button is never let go. Measured at 0.73.
 const STORM: f32 = 0.9;
 const HASTY: f32 = 0.55;
@@ -163,7 +165,8 @@ pub enum Event {
     /// Hit cleanly: no order for so many seconds.
     Stagger(Side, f32),
     Guard(Side),
-    /// Covers up after a flurry of the player, who gets nothing through for so many seconds.
+    /// Covers up after a flurry of the player and steps back. For so long no punch is thrown: just the time it takes them to
+    /// get out of the flinch. After that the distance does the rest.
     Covers(Side, f32),
     Plan(Side, Plan),
     Tired(Side),
@@ -653,6 +656,11 @@ impl Bout {
         self.land(s.other(), weight, took, blocked, by_game, out);
     }
 
+    #[cfg(feature = "auto")]
+    pub fn never_covers(&mut self) {
+        self.c[1].storm = 0;
+    }
+
     /// Reads the player's blows off the health the game took. Several cuts close together are one blow.
     fn sensor(&mut self, dt: f32, look: &Look, attacker: Side, out: &mut Vec<Event>) {
         if self.c[attacker.i()].style.is_some() {
@@ -706,13 +714,13 @@ impl Bout {
         // In the real game every blow makes them flinch, and nothing they are told gets them out of it: whoever kept the
         // button going landed sixty-four blows and took three. So a flurry ends, and the other one has a turn.
         if self.phase == Phase::Fight && self.over().is_none() && self.c[on.i()].storm >= self.c[on.i()].bears {
-            let (bears, long) = (4 + self.rng.below(2) as u32, self.rng.range(2.4, 3.0));
+            let (bears, long) = (4 + self.rng.below(2) as u32, self.rng.range(2.2, 2.8));
             let v = &mut self.c[on.i()];
             (v.storm, v.bears, v.stun, v.waiting, v.hits_row) = (0, bears, 0.0, None, 0);
             // Out of the flinch first, then an answer and mostly another one.
             (v.unanswered, v.answers, v.tired) = (ENOUGH, 0, false);
             (v.guard, v.counter, v.next, v.steady) = (0.7, true, 0.0, long);
-            out.push(Event::Covers(on, long));
+            out.push(Event::Covers(on, COVER));
         }
     }
 

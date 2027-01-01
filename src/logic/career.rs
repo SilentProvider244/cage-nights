@@ -79,6 +79,8 @@ pub struct Career {
     pub sore: f32,
     /// Money taken for a bet that has no result yet. Goes back when the game was closed in the middle.
     pub open_bet: i64,
+    /// What Crane wrote lately, the oldest first, each with its number.
+    pub letters: Vec<(u32, String)>,
     /// Money won that the wallet has not taken yet.
     pub owed: i64,
     /// Swings the game accepted from fighters, and from the player.
@@ -115,6 +117,7 @@ pub struct Career {
 impl Default for Career {
     fn default() -> Self {
         Self {
+            letters: Vec::new(),
             version: 2, nights: 0, wins: 0, losses: 0, draws: 0, knockouts: 0, streak: 0, best_streak: 0, tier: 0, rung_wins: 0, champion: false,
             defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0, injuries: BTreeMap::new(), season: Season::default(), last_season: None, season_news: false, fought: false, grounds: Vec::new(), calm_nights: 0, fours: 0, fours_won: 0, gates: Vec::new(),
         }
@@ -122,6 +125,14 @@ impl Default for Career {
 }
 
 impl Career {
+    /// Kept to be read again in the phone.
+    pub fn letter(&mut self, text: &str) {
+        let n = self.letters.last().map_or(0, |l| l.0) + 1;
+        self.letters.push((n, text.to_owned()));
+        let old = self.letters.len().saturating_sub(12);
+        self.letters.drain(..old);
+    }
+
     /// Puts impossible values right, so a damaged or edited file cannot break a night.
     fn mended(mut self) -> Self {
         self.tier = self.tier.min(4);

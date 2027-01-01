@@ -506,6 +506,24 @@ impl Show {
         self.stage.up()
     }
 
+    /// For the phone: everything Crane wrote lately. Up to number `known` it is from before.
+    pub fn letters(&self, known: u32) -> String {
+        let items: Vec<_> = self.career.letters.iter().map(|(n, text)| serde_json::json!({ "n": n, "text": text, "old": *n <= known })).collect();
+        serde_json::json!({
+            "name": "cage_nights:letters",
+            "payload": {
+                "subtitle": t("Cage fights, 22:00 to 6:00"),
+                "no_calls": t("I do not take calls. Every night from 22:00 to 6:00, look for the fists on your map."),
+                "items": items,
+            },
+        })
+        .to_string()
+    }
+
+    pub fn last_letter(&self) -> u32 {
+        self.career.letters.last().map_or(0, |l| l.0)
+    }
+
     /// The player, not two others they only watch.
     pub fn in_a_fight(&self) -> bool {
         self.fighting() && !self.side
@@ -826,6 +844,7 @@ impl Show {
         self.letter = None;
         let text = self.words(&why, at);
         let sent = self.game.text_message("Crane", &text, 10.0);
+        self.career.letter(&text);
         if !sent {
             self.note(format!("Crane: {text}"), 10.0);
         }
@@ -1149,6 +1168,8 @@ impl Show {
     }
 
     fn letter_now(&mut self, text: String) {
+        self.career.letter(&text);
+        self.dirty = true;
         if !self.game.text_message("Crane", &text, 8.0) {
             self.note(format!("Crane: {text}"), 8.0);
         }
@@ -1668,6 +1689,10 @@ impl Show {
 
     /// From ten at night to six in the morning.
     fn open_now(&mut self) -> bool {
+        #[cfg(feature = "auto")]
+        if self.auto.no_cage {
+            return false;
+        }
         !self.stormed && (self.set.any_hour || self.game.hour().is_some_and(|h| !(6..22).contains(&h)))
     }
 
