@@ -764,6 +764,24 @@ impl Show {
             self.auto_compare(a, me, foe, far, dt);
             return;
         }
+        // Every half minute the other one is put with the back to the fence and hit there: do they get away from it?
+        if matches!(what, "main" | "shirt") && a.fights > 35.0 && let Some(ring) = self.ring() {
+            let t = (a.fights - 35.0) % 30.0;
+            let out = |p: V3| ring.inner - flat(p, ring.centre);
+            if t < dt {
+                let k = ((a.fights - 35.0) / 30.0) as u32 as f32 * 1.3;
+                let (corner, front) = (ring.at(k, ring.inner - 0.45), ring.at(k, ring.inner - 1.45));
+                let z = self.game.position(foe).map_or(ring.centre[2], |p| p[2]);
+                self.game.place(foe, [corner[0], corner[1], z], crate::logic::ring::heading(corner, front));
+                self.game.place(me, [front[0], front[1], z], crate::logic::ring::heading(front, corner));
+                self.test(format!("Ecke: am Zaun, {:.1} m Platz dahinter", out(corner)));
+            }
+            for s in [2.0f32, 4.0, 6.0, 9.0] {
+                if t >= s && t - dt < s && let Some(p) = self.game.position(foe) {
+                    self.test(format!("Ecke nach {s:.0} s: {:.1} m vom Zaun, {far:.1} m vom Spieler", out(p)));
+                }
+            }
+        }
         // Only stands there at first: the other one has to come.
         if what == "main" && a.fights < 20.0 {
             return;
@@ -798,7 +816,7 @@ impl Show {
         a.dry = if before > a.felt { 0.0 } else { a.dry + 0.6 };
         a.felt = before;
         // The body of the player may not take orders. Then the blow is given to the other one, and it is said so.
-        if a.dry > 12.0 || a.helped > 0 {
+        if a.dry > 4.0 || a.helped > 0 {
             a.helped += 1;
             if a.helped == 1 {
                 self.test("eigene Treffer kommen nicht an: der Schaden wird direkt gegeben".into());
