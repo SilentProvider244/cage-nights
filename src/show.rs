@@ -326,6 +326,8 @@ pub struct Show {
     stage: Stage,
     sound: Arc<Sound>,
     dir: PathBuf,
+    /// How often the opponent covered up in this bout.
+    covers: u32,
     /// The game has said which language it is in.
     tongue: bool,
     talk: Talk,
@@ -480,7 +482,7 @@ impl Show {
             game, career, hud: Hud::default(), log, last_end: None, stage: Stage::new(seed ^ 0x51), sound, dir, talk: Talk::new(seed ^ 0x77),
             rng, mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
             shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: Vec::new(), places, fixed, pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
-            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, tongue: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, bouts_tonight: [0; 2], raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
+            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, covers: 0, tongue: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, bouts_tonight: [0; 2], raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
             #[cfg(feature = "auto")]
             auto: Default::default(),
         }
@@ -2671,6 +2673,7 @@ impl Show {
             }
         }
         self.bout = Some(bout);
+        self.covers = 0;
         self.log.push(format!("bout seed {seed}, tier {tier}, {:?}", self.names(&card)));
         self.mode = Mode::Fight;
         // Never on the first nights, never twice in a row, and only where a street leads to the cage.
@@ -2695,6 +2698,7 @@ impl Show {
             Plan::Box => 1.3,
             Plan::Press | Plan::AllIn => 0.7,
         });
+        self.stage.fists_rest(&mut self.game, dt);
         let mut look = self.stage.look(&mut self.game, dt);
         look.mash = input.presses.iter().filter(|p| **p == Press::Use).count() as u32;
         self.look = look;
@@ -2760,6 +2764,15 @@ impl Show {
                 self.log.push(format!("round {n} over"));
             }
             Event::Engage(s) => self.stage.engage(&mut self.game, s),
+            Event::Covers(s, long) => {
+                self.stage.covers(s, long);
+                self.covers += 1;
+                // Said the first time in a fight.
+                if self.covers == 1 && let Some(who) = self.last_foe {
+                    self.note(tr!("{1} covers up. Wait for your opening.", fighters()[who].name), 2.5);
+                }
+                self.log.push(format!("{s:?} covers up for {long:.1} s"));
+            }
             Event::Stagger(s, seconds) => self.stage.stagger(s, seconds),
             Event::Strike(s, _) => {
                 let mut moves = self.career.moves.clone();

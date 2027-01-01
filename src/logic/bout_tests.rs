@@ -18,12 +18,16 @@ struct World {
     real_hits: f32,
     /// How long the game shows a fighter flinching from every blow. Nothing but an order gets them out of it.
     flinch: f32,
+    /// Nothing they are told gets them out of a flinch.
+    deaf: bool,
 }
 
-const CASUAL: World = World { punches: 0.75, moving: 0.35, mash: 5.0, obeys: 0.9, own: 0.1, real_hits: 0.0, flinch: 0.0 };
+const CASUAL: World = World { punches: 0.75, moving: 0.35, mash: 5.0, obeys: 0.9, own: 0.1, real_hits: 0.0, flinch: 0.0, deaf: false };
+/// The same as it was measured on the first evening of 1.6.0: no order is followed during a flinch.
+const REAL_MASHER: World = World { deaf: true, obeys: 0.6, punches: 9.0, ..MASHER };
 /// Somebody who never lets go of the button, as seen in the game: a blow every 0.7 s, and every one of them makes the
 /// other flinch. Four orders in ten are followed.
-const MASHER: World = World { punches: 2.6, moving: 0.25, mash: 6.0, obeys: 0.45, own: 0.1, real_hits: 0.0, flinch: 0.65 };
+const MASHER: World = World { punches: 2.6, moving: 0.25, mash: 6.0, obeys: 0.45, own: 0.1, real_hits: 0.0, flinch: 0.65, deaf: false };
 
 struct Ran {
     end: End,
@@ -40,6 +44,7 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
     let mut moving = 0.0f32;
     let mut floor = [0.0f32; 2];
     let mut flinch = 0.0f32;
+    let mut rests = 0.0f32;
     while b.over().is_none() {
         t += DT;
         assert!(t < 600.0, "the bout never ends: {:?}", b.phase);
@@ -66,7 +71,8 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
             look.f[0].away = 1.8;
         }
         let fighting = b.phase == Phase::Fight;
-        if human && fighting && swing[0] < -0.2 && dist < 1.9 && rng.chance(w.punches * DT * 1.4) {
+        rests -= DT;
+        if human && fighting && rests <= 0.0 && swing[0] < -0.2 && dist < 1.9 && rng.chance(w.punches * DT * 1.4) {
             swing[0] = 0.5;
             let hard = [9, 22, 40][rng.below(3)];
             // One blow comes off in several steps.
@@ -89,6 +95,8 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
         meddle(t, &mut look);
         for e in b.tick(DT, &look) {
             match e {
+                Event::Covers(_, t) => rests = t,
+                Event::Strike(Side::B, _) if w.deaf && flinch > 0.0 => {}
                 Event::Strike(s, _) if rng.chance(w.obeys) => {
                     swing[s.i()] = 0.75;
                     if rng.chance(w.real_hits) {
@@ -140,6 +148,30 @@ fn balance() {
     let (first, ..) = wins(by_id("tito").unwrap(), 0, CASUAL);
     let (last, ..) = wins(by_id("ruslan").unwrap(), 4, CASUAL);
     assert!(first > 0.6 && (0.1..0.65).contains(&last) && first > last, "{first} {last}");
+}
+
+/// Hammering away is no free win: the other one has a turn after every flurry.
+#[test]
+fn hammering_away_is_answered() {
+    let mut all = Vec::new();
+    for (id, tier) in [("tito", 0), ("mack", 2), ("dre", 3), ("noor", 3), ("ruslan", 4)] {
+        let who = by_id(id).unwrap();
+        let (mut won, mut age, mut swings, mut took) = (0, 0.0, 0, 0);
+        for seed in 0..200 {
+            let r = run(against(who, tier, seed), REAL_MASHER, seed + 5, |_, _| {});
+            won += matches!(r.end, End::Win(Side::A, _)) as u32;
+            age += r.age;
+            swings += count(&r, |e| *e == Event::Swing(Side::B));
+            took += count(&r, |e| matches!(e, Event::Hit { on: Side::A, .. }));
+        }
+        let (won, every) = (won as f32 / 200.0, age / swings as f32);
+        println!("{id:8} rung {tier}: the hammering player wins {won:.2}, {:.0} s, a swing every {every:.1} s, {:.0} hits taken", age / 200.0, took as f32 / 200.0);
+        all.push((id, tier, won, every));
+    }
+    for (id, tier, won, every) in all {
+        assert!(every < 6.0, "{id} stands there and takes it");
+        assert!(won < [1.01, 0.95, 0.85, 0.8, 0.7][tier as usize] && won > 0.15, "{id}: {won}");
+    }
 }
 
 #[test]
@@ -276,7 +308,7 @@ fn who_never_swings_loses() {
 
 #[test]
 fn every_way_out_ends_cleanly() {
-    let quiet = World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0, flinch: 0.0 };
+    let quiet = World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0, flinch: 0.0, deaf: false };
     // Fighter disappears.
     let r = run(against(0, 0, 1), CASUAL, 1, |t, l| l.f[1].gone = t > 5.0);
     assert_eq!(r.end, End::NoContest("a fighter is gone"));
@@ -330,7 +362,7 @@ fn knockouts_points_draws_and_counts() {
     for want in ["A Knockout", "A ThreeDowns", "A Points", "B CountedOut", "B ThreeDowns", "B Points"] {
         assert!(seen.contains(want), "{want} never happened: {seen:?}");
     }
-    let r = run(against(0, 0, 1), World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0, flinch: 0.0 }, 1, |t, l| {
+    let r = run(against(0, 0, 1), World { punches: 0.0, own: 0.0, obeys: 0.0, moving: 0.0, mash: 0.0, real_hits: 0.0, flinch: 0.0, deaf: false }, 1, |t, l| {
         // Both only pretend: swings are seen but nobody is near.
         l.dist = 3.5;
         l.f[1].swing = t % 5.0 < 0.5;

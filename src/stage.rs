@@ -289,6 +289,8 @@ pub struct Stage {
     pub patience: [f32; 2],
     /// How often somebody had to be told to go in.
     pub went_in: u32,
+    /// The player gets no punch through for this long: the other one covers up.
+    covered: f32,
     /// The two are boxing right now: whoever stands about is sent in again.
     pub live: bool,
     /// Fewer people come to watch.
@@ -688,7 +690,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, patience: [1.3; 2], went_in: 0, covered: 0.0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -1519,6 +1521,22 @@ impl Stage {
         }
     }
 
+    /// The flurry is over: the player's fists rest, and the other one may be sent in at once.
+    pub fn covers(&mut self, side: Side, seconds: f32) {
+        self.covered = seconds;
+        if let Some(p) = self.who(side) {
+            p.calm = 0.0;
+        }
+    }
+
+    /// Every frame of a fight.
+    pub fn fists_rest(&mut self, game: &mut Game, dt: f32) {
+        if self.covered > 0.0 {
+            self.covered -= dt;
+            game.no_punch();
+        }
+    }
+
     /// One swing now. Two kinds of orders exist; the one that is followed more often in this game is used more.
     pub fn strike(&mut self, game: &mut Game, side: Side, moves: &[u32]) {
         let Some(foe) = self.foe_of(game, side) else { return };
@@ -1529,7 +1547,7 @@ impl Stage {
         // Only a certain swing gets anybody out of a flinch.
         let flinches = self.who(side).map(|p| p.h).is_some_and(|h| game.melee(h).1);
         let calm = self.who(side).is_some_and(|p| p.calm > 0.0);
-        let certain = !moves.is_empty() && (hangs || flinches || certain_way(self.ways, calm, self.rng.unit()));
+        let certain = !moves.is_empty() && ((hangs || flinches) && (self.ways[1].0 < 6 || self.ways[1].1 * 8 > self.ways[1].0) || certain_way(self.ways, calm, self.rng.unit()));
         if certain {
             let start = self.rng.below(moves.len());
             for k in 0..moves.len().min(5) {

@@ -19,7 +19,9 @@ const UNHEARD_PRESSED: f32 = 0.4;
 const ENOUGH: u32 = 3;
 /// Blows closer together than this are a flurry (seconds), and from the fourth on there is less behind them.
 const FLURRY: f32 = 1.1;
-const HASTY: f32 = 0.6;
+/// Closer together than this: the button is never let go. Measured at 0.73.
+const STORM: f32 = 0.9;
+const HASTY: f32 = 0.55;
 /// A blow into the middle of it hurts more.
 const RUNS_INTO: f32 = 1.35;
 /// A fighter gets a new task at most this often.
@@ -161,6 +163,8 @@ pub enum Event {
     /// Hit cleanly: no order for so many seconds.
     Stagger(Side, f32),
     Guard(Side),
+    /// Covers up after a flurry of the player, who gets nothing through for so many seconds.
+    Covers(Side, f32),
     Plan(Side, Plan),
     Tired(Side),
     LastStand(Side),
@@ -219,6 +223,9 @@ pub struct Corner {
     since_hit: f32,
     /// Blows of the flurry they are in, answered or not.
     in_flurry: u32,
+    /// Blows with no breath between them, and how many of those they take before they cover up.
+    storm: u32,
+    bears: u32,
     /// So many answers to it are out, and more follow.
     answers: u32,
     group: Option<Group>,
@@ -250,7 +257,7 @@ impl Corner {
         Self {
             style, hp, max, tank: 100.0, downs: 0, thrown: 0, landed: 0, ordered: 0, refused: 0, dealt: 0.0, fouls: 0,
             guard: 0.0, tired: false, points_off: 0.0, swing: None, since_swing: 99.0, next: 1.2, waiting: None,
-            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
+            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, storm: 0, bears: 4, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
             dry: 0, react_for: 0.0, dead_for: 0.0, stun: 0.0, steady: 0.0, plan: Plan::Box, plan_for: 4.0,
         }
     }
@@ -679,6 +686,7 @@ impl Bout {
         let tired = v.tired;
         let hasty = v.since_hit < FLURRY && v.in_flurry >= 3;
         v.in_flurry = if v.since_hit < FLURRY { v.in_flurry + 1 } else { 1 };
+        v.storm = if v.since_hit < STORM { v.storm + 1 } else { 1 };
         let (weight, mut took) = match g.sum {
             _ if g.cold => (Weight::Heavy, 11.0),
             ..=14 => (Weight::Light, 4.5),
@@ -695,6 +703,17 @@ impl Bout {
             took *= HASTY;
         }
         self.land(on, weight, took, guard, true, out);
+        // In the real game every blow makes them flinch, and nothing they are told gets them out of it: whoever kept the
+        // button going landed sixty-four blows and took three. So a flurry ends, and the other one has a turn.
+        if self.phase == Phase::Fight && self.over().is_none() && self.c[on.i()].storm >= self.c[on.i()].bears {
+            let (bears, long) = (4 + self.rng.below(2) as u32, self.rng.range(2.4, 3.0));
+            let v = &mut self.c[on.i()];
+            (v.storm, v.bears, v.stun, v.waiting, v.hits_row) = (0, bears, 0.0, None, 0);
+            // Out of the flinch first, then an answer and mostly another one.
+            (v.unanswered, v.answers, v.tired) = (ENOUGH, 0, false);
+            (v.guard, v.counter, v.next, v.steady) = (0.7, true, 0.0, long);
+            out.push(Event::Covers(on, long));
+        }
     }
 
     fn land(&mut self, on: Side, weight: Weight, took: f32, blocked: bool, by_game: bool, out: &mut Vec<Event>) {
