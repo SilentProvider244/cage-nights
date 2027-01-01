@@ -4,7 +4,7 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 ![The cage at Dead Air](docs/cage.jpg)
 
-**Where.** Six cages are always marked on the map. Fights run from 22:00 to 6:00. The cage, the crowd and usually a fight between two strangers are there when you arrive. Talk to Crane with **E** (pad: D-pad right), pick a fight, then walk in through the gate. While two others box, **Q** (D-pad left) at Crane gets you a fight of your own, and **E** takes a bet or skips to the result. Your opponent comes in the same way, the gate shuts, three, two, one. It opens again after the last bell. Or open the mod's settings and press *Bring the cage here*: it goes up a few steps from you, during the same hours, as long as the ground is level.
+**Where.** Six cages are always marked on the map. Fights run from 22:00 to 6:00. Parked cars make room for it, yours stays. The cage, the crowd and usually a fight between two strangers are there when you arrive. Talk to Crane with **E** (pad: D-pad right), pick a fight, then walk in through the gate. While two others box, **Q** (D-pad left) at Crane gets you a fight of your own, and **E** takes a bet or skips to the result. Your opponent comes in the same way, the gate shuts, three, two, one. It opens again after the last bell. Or open the mod's settings and press *Bring the cage here*: it goes up a few steps from you, during the same hours, as long as the ground is level.
 
 **What.**
 - **Fight Night**: three rounds against somebody from your rung. A purse, a bet on yourself, five rungs, a belt at the top.

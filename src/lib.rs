@@ -12,6 +12,7 @@ pub mod logic;
 pub mod maker;
 mod tuner;
 mod word;
+mod room;
 mod shirt;
 pub mod places;
 pub mod show;
@@ -130,6 +131,17 @@ impl Backend for Vise {
             // SAFETY: as in `call`.
             (unsafe { invoke(ctx, cmd.hash, &raw mut call) } == VISE_OK).then_some(call.returns[0])
         })
+    }
+
+    fn cars_near(&mut self, who: [u64; 2]) -> Vec<[u64; 2]> {
+        #[repr(C, align(16))]
+        struct Out([u64; 32]);
+        let mut out = Out([0; 32]);
+        let at = out.0.as_mut_ptr() as u64;
+        if self.call(&commands::GET_PED_NEARBY_VEHICLES, &[who[0], who[1], at]).is_none() {
+            return Vec::new();
+        }
+        self.maker.list(out.0[0] as usize)
     }
 
     fn look(&mut self, ticket: u64) -> Made {

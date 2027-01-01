@@ -16,6 +16,11 @@ pub trait Backend {
         Made::Lost
     }
 
+    /// Up to 32 cars around somebody, the nearest first.
+    fn cars_near(&mut self, _who: [u64; 2]) -> Vec<[u64; 2]> {
+        Vec::new()
+    }
+
     /// Asks a loudspeaker for a station. Gives back what came of it, for the log.
     fn tune(&mut self, _who: [u64; 2], _station: u32) -> &'static str {
         "not possible here"
@@ -129,6 +134,8 @@ const PUNCH_BUTTONS: [&str; 11] = [
     "INPUT_MELEE_ATTACK", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY", "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_ATTACK", "INPUT_ATTACK2",
     "INPUT_MELEE_GRAPPLE", "INPUT_MELEE_GRAPPLE_ATTACK", "INPUT_MELEE_GRAPPLE_ATTACK_LIGHT", "INPUT_MELEE_GRAPPLE_ATTACK_HEAVY", "INPUT_MELEE_COUNTER",
 ];
+/// The sign on the map for a car the player owns.
+const BLIP_PERSONAL: u32 = 0xD528_7ECC;
 /// Empty hands, should the game not say itself.
 const FISTS: u32 = 0x5595_784F;
 const SHORT_RANGE: u32 = 0x5252_1B55;
@@ -410,6 +417,36 @@ impl Game {
         self.call(&c::SET_VEHICLE_ENGINE_ON, &[a, b, 1, 1, 0]);
         self.call(&c::SET_VEHICLE_LIGHTS, &[a, b, 2]);
         self.call(&c::SET_VEHICLE_DOORS_LOCKED, &[a, b, 2]);
+    }
+
+    pub fn cars_near(&mut self, who: Handle) -> Vec<Handle> {
+        self.back.cars_near(who.0).into_iter().filter_map(|h| Handle(h).some()).filter(|h| self.exists(*h)).collect()
+    }
+
+    /// The one they sit in or got out of last.
+    pub fn cars_of_the_player(&mut self) -> Vec<Handle> {
+        [&c::GET_PLAYERS_LAST_VEHICLE, &c::GET_LAST_DRIVEN_VEHICLE].into_iter().filter_map(|n| self.call(n, &[])).filter_map(|r| Handle([r[0], r[1]]).some()).collect()
+    }
+
+    pub fn personal(&mut self, h: Handle) -> bool {
+        [BLIP_PERSONAL, 0].into_iter().any(|s| self.call(&c::GET_BLIP_FROM_ENTITY, &[h.0[0], h.0[1], s as u64]).is_some_and(|r| r[0] as u32 != 0))
+    }
+
+    /// Made by the game to fill the streets: 1 to 5 are parked and driving ones. Missions, deliveries and mods have others.
+    pub fn just_traffic(&mut self, h: Handle) -> bool {
+        self.call(&c::GET_ENTITY_POPULATION_TYPE, &h.0).is_some_and(|r| (1..=5).contains(&(r[0] as u32)))
+    }
+
+    pub fn in_seat(&mut self, h: Handle, seat: i32) -> Option<Handle> {
+        let r = self.call(&c::GET_PED_IN_VEHICLE_SEAT, &[h.0[0], h.0[1], i(seat)])?;
+        Handle([r[0], r[1]]).some().filter(|p| self.exists(*p))
+    }
+
+    /// Whether cars may appear parked in there.
+    pub fn parking_in(&mut self, low: V3, high: V3, on: bool) {
+        if sane(low) && sane(high) {
+            self.call(&c::SET_GENERATORS_IN_AREA, &[xy(low), f(low[2]), xy(high), f(high[2]), on as u64]);
+        }
     }
 
     pub fn delete_vehicle(&mut self, h: Handle) {

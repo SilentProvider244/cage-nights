@@ -60,6 +60,15 @@ impl Maker {
         unsafe { self.mem.read_val::<T>(at) }
     }
 
+    /// A list the game made: how many, sixteen bytes each, then the handles.
+    pub fn list(&self, at: usize) -> Vec<[u64; 2]> {
+        let (Some(n), Some(16)) = (self.get::<u32>(at + 8), self.get::<u32>(at + 16)) else { return Vec::new() };
+        if n > 64 {
+            return Vec::new();
+        }
+        (0..n as usize).filter_map(|k| self.get::<[u64; 2]>(at + 40 + k * 16)).collect()
+    }
+
     pub fn fits(&mut self) -> bool {
         if let Some(f) = self.fits {
             return f;

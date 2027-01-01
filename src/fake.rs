@@ -88,6 +88,11 @@ struct World {
     copies: BTreeMap<u32, (BTreeMap<u32, u32>, f32)>,
     no_copy: bool,
     cars: BTreeSet<u64>,
+    /// Cars of the game: what kind, and who drives.
+    traffic: BTreeMap<u64, (u32, u64)>,
+    last_car: u64,
+    marked_car: u64,
+    no_parking: bool,
     /// Cars end up on their roof. Every place for one is taken.
     tipped: bool,
     parked_up: bool,
@@ -160,7 +165,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), traffic: BTreeMap::new(), last_car: 0, marked_car: 0, no_parking: false, tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -324,6 +329,14 @@ unsafe fn write<T>(p: u64, at: u64, v: T) {
 }
 
 impl Backend for Fake {
+    fn cars_near(&mut self, who: [u64; 2]) -> Vec<[u64; 2]> {
+        let w = self.0.borrow();
+        let Some(at) = w.things.get(&who[0]).map(|t| t.at) else { return Vec::new() };
+        let mut all: Vec<(f32, u64)> = w.traffic.keys().chain(&w.cars).filter_map(|c| w.things.get(c).map(|t| (flat(t.at, at), *c))).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().take(32).map(|c| [c.1, 0]).collect()
+    }
+
     fn order(&mut self, model: u64, at: [u64; 2]) -> Order {
         let mut w = self.0.borrow_mut();
         if !w.direct {
@@ -387,6 +400,11 @@ impl Backend for Fake {
 
         // Commands without a person or thing.
         if is(&c::PLAYER_PED_ID) { return one(if w.things.contains_key(&ME) { ME } else { 0 }); }
+        if is(&c::GET_PLAYERS_LAST_VEHICLE) || is(&c::GET_LAST_DRIVEN_VEHICLE) { return Some([w.last_car, 0, 0, 0]); }
+        if is(&c::SET_GENERATORS_IN_AREA) { w.no_parking = a[4] == 0; return one(0); }
+        if is(&c::GET_ENTITY_POPULATION_TYPE) { let k = w.traffic.get(&a[0]).map_or(7, |t| t.0); return one(k as u64); }
+        if is(&c::GET_BLIP_FROM_ENTITY) { return one((a[0] == w.marked_car) as u64); }
+        if is(&c::GET_PED_IN_VEHICLE_SEAT) { let d = w.traffic.get(&a[0]).filter(|_| a[2] as u32 == u32::MAX).map_or(0, |t| t.1); return Some([d, 0, 0, 0]); }
         if is(&c::GET_CURRENT_LANGUAGE) { return one(joaat("en") as u64); }
         if is(&c::GET_CLOCK_HOURS) { return one(w.hour as u64); }
         if is(&c::IS_SCREEN_FADED_OUT) { return one(w.faded as u64); }
@@ -501,7 +519,9 @@ impl Backend for Fake {
         if is(&c::VISE_CREATE_RELEASE) { w.tickets.remove(&a[0]); return one(1); }
         if is(&c::DELETE_VEHICLE) {
             let id = unsafe { read::<u64>(a[0], 0) };
-            if !w.cars.remove(&id) { w.bad("deleted a car of somebody else".into()); }
+            if let Some((kind, _)) = w.traffic.remove(&id) {
+                if !(1..=5).contains(&kind) || id == w.last_car || id == w.marked_car { w.bad("deleted a car that had to stay".into()); }
+            } else if !w.cars.remove(&id) { w.bad("deleted a car of somebody else".into()); }
             w.things.remove(&id);
             return one(0);
         }
@@ -2967,6 +2987,47 @@ fn it_plays_by_itself() {
     let told: Vec<_> = r.show.log.iter().filter(|l| l.starts_with("[TEST]")).collect();
     println!("{told:#?}");
     assert!(told.iter().any(|l| l.contains("fertig")) && !told.iter().any(|l| l.contains("FEHLER")));
+}
+
+/// A parked car stood in the fence. Everything the street is filled with goes, whatever is the player's or needed stays.
+#[test]
+fn the_place_is_clear_of_cars() {
+    let mut r = Rig::new("clear");
+    let c = PLACES[1].at;
+    let car = |id: u64, kind: u32, out: [f32; 2], driver: u64| {
+        let mut w = r.w.borrow_mut();
+        let at = [c[0] + out[0], c[1] + out[1], c[2] + 0.7];
+        w.things.insert(id, World::thing(0xCA4, true, at, 0.0));
+        w.traffic.insert(id, (kind, driver));
+        if driver != 0 {
+            w.things.insert(driver, World::thing(0xD0E, false, at, 0.0));
+        }
+    };
+    car(9001, 2, [3.4, 0.5], 0);
+    car(9002, 5, [-9.0, 4.0], 0);
+    car(9003, 2, [5.0, -3.0], 0);
+    car(9004, 2, [-4.0, -4.0], 0);
+    car(9005, 7, [6.0, 6.0], 0);
+    car(9006, 5, [11.0, 0.0], 9106);
+    car(9007, 5, [1.0, -3.0], 9107);
+    car(9008, 2, [22.0, 0.0], 0);
+    (r.w.borrow_mut().last_car, r.w.borrow_mut().marked_car) = (9003, 9004);
+    at_crane(&mut r, 1);
+    r.until("the cage", 20.0, |s| s.busy());
+    r.run(12.0);
+    let left: Vec<u64> = r.w.borrow().traffic.keys().copied().collect();
+    assert_eq!(left, [9003, 9004, 9005, 9006, 9008], "{}", r.show.log.join("\n"));
+    assert!(r.w.borrow().things.contains_key(&9106) && !r.w.borrow().things.contains_key(&9107) && r.w.borrow().no_parking);
+    // One that comes later goes as well.
+    r.w.borrow_mut().things.insert(9010, World::thing(0xCA4, true, [c[0] + 4.0, c[1], c[2] + 0.7], 0.0));
+    r.w.borrow_mut().traffic.insert(9010, (2, 0));
+    r.run(3.0);
+    assert!(!r.w.borrow().traffic.contains_key(&9010));
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.run(6.0);
+    assert!(!r.w.borrow().no_parking, "nobody may park there any more");
+    let wrong = r.w.borrow().wrong.clone();
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// One on its roof beside the cage, as seen in the real game: never again.

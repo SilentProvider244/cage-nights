@@ -127,6 +127,10 @@ impl Cars {
         }
     }
 
+    pub fn handles(&self) -> Vec<Handle> {
+        self.all.iter().filter_map(|c| if let Car::Here(h, ..) = c { h.some() } else { None }).collect()
+    }
+
     /// Takes away what still comes although nobody wants it any more.
     pub fn sweep(&mut self, game: &mut Game, dt: f32) {
         self.late.retain_mut(|(id, t)| {

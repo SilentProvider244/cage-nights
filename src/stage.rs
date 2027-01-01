@@ -295,6 +295,9 @@ pub struct Stage {
     pub small: bool,
     /// Cars park at the cage.
     pub parking: bool,
+    room: crate::room::Room,
+    /// Places our cars have to keep clear of, until they are looked for.
+    to_park: Option<(Vec<V3>, usize)>,
     stuck_gun: bool,
     cars: crate::cars::Cars,
     /// Somebody is near enough to see the light.
@@ -685,7 +688,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -743,6 +746,7 @@ impl Stage {
         let inner = POST * (std::f32::consts::PI / SIDES as f32).cos();
         let ring = Ring { centre, inner, door };
         self.ring = Some(ring);
+        self.room.begin(game, ring);
         self.player = Some(Player { h, health: game.health(h).max(1) });
         self.corners = corners(door, door + std::f32::consts::PI);
         self.lamps = place.is_some_and(|p| p.things.iter().any(|t| t.0 == LAMP));
@@ -800,7 +804,8 @@ impl Stage {
             let mut taken: Vec<V3> = place.map_or(Vec::new(), |p| p.things.iter().map(|t| t.1).chain([p.host.0]).collect());
             taken.extend(doctor_at);
             let pick = self.rng.below(4);
-            self.cars.plan(game, ring, &taken, pick);
+            // Once the place is clear.
+            self.to_park = Some((taken, pick));
         }
         for (model, at, heading) in place.map_or(&[][..], |p| p.things) {
             self.want(game, *model);
@@ -1082,12 +1087,22 @@ impl Stage {
 
     /// Works on what still has to appear. Returns the slot of a fighter who could not be brought in.
     pub fn work(&mut self, game: &mut Game, dt: f32) -> Option<usize> {
+        if let Some(ring) = self.ring {
+            // Whoever of ours stands at the cage already, else the player when close.
+            let me = game.player().filter(|h| game.position(*h).is_some_and(|p| flat(p, ring.centre) < 40.0));
+            let ours = self.cars.handles();
+            self.room.sweep(game, dt, ring, self.referee.or(self.host).or(me), &ours);
+            if self.room.ready() && let Some((taken, pick)) = self.to_park.take() {
+                self.cars.plan(game, ring, &taken, pick);
+            }
+        }
+        let clear = self.room.ready();
         // Several at a time, but only one new order per frame, and never two of a kind close together: they could be mixed up.
         let (mut failed, mut held, mut ordered) = (None, Vec::<Job>::new(), false);
         // One that does not come must never keep the others waiting.
         for _ in 0..self.jobs.len().min(60) {
             let Some(next) = self.jobs.front() else { break };
-            let waits = !next.asked && (ordered || held.iter().chain(&self.jobs).any(|j| j.asked && j.ticket.is_none() && flat(j.at, next.at) < 1.4));
+            let waits = !next.asked && (!clear && matches!(next.what, What::Watcher | What::Doctor | What::Prop) || ordered || held.iter().chain(&self.jobs).any(|j| j.asked && j.ticket.is_none() && flat(j.at, next.at) < 1.4));
             let (n, asked) = (self.jobs.len(), next.asked);
             if !waits {
                 failed = self.work_on_first(game, dt).or(failed);
@@ -1106,6 +1121,14 @@ impl Stage {
     fn work_on_first(&mut self, game: &mut Game, dt: f32) -> Option<usize> {
         let Some(job) = self.jobs.front_mut() else { return None };
         job.t += dt;
+        // Where a car stood when the place was measured, the ground is lower now.
+        if !job.asked
+            && matches!(job.what, What::Watcher | What::Doctor)
+            && let Some(ring) = self.ring
+            && let Some(z) = game.ground([job.at[0], job.at[1], ring.centre[2] + 1.5]).filter(|z| (z - ring.centre[2]).abs() < 1.0)
+        {
+            job.at = standing([job.at[0], job.at[1], z]);
+        }
         let give_up = if !job.asked {
             if game.model_loaded(job.model) {
                 job.before.clear();
@@ -1659,6 +1682,7 @@ impl Stage {
             self.flee(game, dt);
         }
         self.cars.work(game, dt);
+        self.notes.append(&mut self.room.notes);
         self.notes.append(&mut self.cars.notes);
         self.people(game, dt);
         self.film(game, dt);
@@ -2133,6 +2157,8 @@ impl Stage {
             self.removed += 1;
         }
         self.cars.away(game);
+        self.room.end(game);
+        self.to_park = None;
         for h in self.fence.drain(..) {
             game.delete_object(h);
             self.removed += 1;
