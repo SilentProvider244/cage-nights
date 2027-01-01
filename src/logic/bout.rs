@@ -11,6 +11,8 @@ pub const REACH: f32 = 1.9;
 pub const ORDER_RANGE: f32 = 1.7;
 const GROUP: f32 = 0.25;
 const STUCK_SWING: f32 = 2.2;
+/// Closer together than this without a swing for so long: they hang on to each other.
+const CLINCH: (f32, f32) = (0.8, 4.0);
 /// An order nobody followed after this long is given again.
 const UNHEARD: f32 = 0.9;
 /// Out of a flinch the game follows at once or not at all.
@@ -174,6 +176,10 @@ pub enum Event {
     Guard(Side),
     /// Covers up after a flurry of the player, for at least so long, and hits back out of it: `fists_rest` until then.
     Covers(Side, f32),
+    /// They hang on to each other, mostly on the floor: the game lets nobody go by itself. The referee parts them.
+    Apart(Side),
+    /// The cover is over after so long, with or without a blow of theirs.
+    Turn(Side, f32, bool),
     Plan(Side, Plan),
     Tired(Side),
     LastStand(Side),
@@ -879,6 +885,7 @@ impl Bout {
             let answered = *t > COVER && c.swing.is_some_and(|w| w.done);
             let coming = c.swing.is_some_and(|w| !w.done);
             if answered || *t > COVER_MOST && !coming {
+                out.push(Event::Turn(s, *t, answered));
                 c.turn = None;
             }
         }
@@ -913,6 +920,11 @@ impl Bout {
             c.dry += 1;
             // Every order breaks off what they were about to do by themselves.
             c.next = if c.turn.is_some() { 0.0 } else if pressed { 0.1 } else { 1.5 };
+        }
+        if c.dry >= 2 && look.dist < CLINCH.0 && c.since_swing > CLINCH.1 && c.since_hit > 1.0 && c.turn.is_none() {
+            (c.dry, c.waiting, c.next, c.since_swing, c.since_task) = (0, None, 1.0, 0.0, 0.0);
+            out.push(Event::Apart(s));
+            return;
         }
         let stale = c.dry >= 3 && c.dry.is_multiple_of(3) || c.since_swing > 6.0;
         let hangs = c.swing.is_some_and(|w| w.hangs());

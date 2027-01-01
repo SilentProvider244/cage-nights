@@ -1600,6 +1600,26 @@ impl Stage {
         self.slips = Some((side, 0.0));
     }
 
+    /// One of them holds the other one, and the game lets neither go. Both are let out of it, and the one who is told what
+    /// to do stands a step away.
+    pub fn part(&mut self, game: &mut Game, side: Side) {
+        let (ring, foe) = (self.ring, self.who(side.other()).map(|p| p.h));
+        let Some(p) = self.who(side) else { return };
+        let Some(((ring, at), foe)) = ring.zip(game.position(p.h)).zip(foe) else { return };
+        let Some(other) = game.position(foe) else { return };
+        game.stop_now(p.h);
+        game.stop_tasks(foe);
+        // Away from the other one, or towards the middle when the fence is there.
+        let d = flat(at, other).max(0.05);
+        let back = hold_in(ring, [at[0] + (at[0] - other[0]) / d * 1.3, at[1] + (at[1] - other[1]) / d * 1.3, at[2]], 0.7);
+        let d = flat(other, ring.centre).max(0.05);
+        let k = (1.6 / d).min(1.0);
+        let middle = [other[0] + (ring.centre[0] - other[0]) * k, other[1] + (ring.centre[1] - other[1]) * k, at[2]];
+        let to = if flat(back, other) > 1.1 { back } else { middle };
+        game.walk(p.h, standing(to), 2.0, 1200);
+        (p.calm, p.closing, p.apart) = (1.2, false, 0.0);
+    }
+
     /// Every frame of a fight. `rest`: the player gets no punch through now.
     pub fn fists_rest(&mut self, game: &mut Game, rest: bool, dt: f32) {
         if rest {

@@ -2790,6 +2790,12 @@ impl Show {
                 self.log.push(format!("round {n} over"));
             }
             Event::Engage(s) => self.stage.engage(&mut self.game, s),
+            Event::Apart(s) => {
+                self.stage.part(&mut self.game, s);
+                self.announce("fight");
+                self.log.push(format!("{s:?} hangs on to the other one: parted"));
+            }
+            Event::Turn(s, long, hit) => self.log.push(format!("{s:?} {} after {long:.1} s", if hit { "hit back" } else { "did not hit back" })),
             Event::Covers(s, long) => {
                 self.stage.covers(s);
                 self.covers += 1;

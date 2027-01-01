@@ -708,6 +708,10 @@ impl Show {
             a.step = -60.0;
             self.game.stop_tasks(me);
         }
+        // The cover of the other one counts for the test, too.
+        if self.bout.as_ref().is_some_and(|b| b.fists_rest()) {
+            return;
+        }
         if a.punch > 0.45 {
             self.game.press(["INPUT_MELEE_ATTACK", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_ATTACK"][a.key]);
         }

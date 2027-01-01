@@ -2,8 +2,14 @@
 //! when everything he wears could be put aside before.
 use crate::game::{Game, Handle};
 
-/// What lies over the chest, from the outside in.
+/// What lies over the chest, from the outside in. Every one of them exists three times in the game.
 const TOPS: [&str; 9] = ["coats", "jackets", "vests", "gilets", "hoodies", "sweatshirts", "shirts", "tshirts", "tanktops"];
+/// Asked only to tell in the log what the game does answer.
+const OTHERS: [&str; 7] = ["basetops", "bodyuppers", "pants", "shorts", "shoes", "hats", "heads"];
+
+fn tops() -> impl Iterator<Item = String> {
+    ["", "alt", "proxy"].into_iter().flat_map(|k| TOPS.map(|t| format!("{k}{t}")))
+}
 /// The game drops what it is putting on when the copy goes away at once.
 const KEEP: f32 = 3.0;
 
@@ -28,16 +34,17 @@ impl Shirt {
         if !game.is_man(h) {
             return "shirt: stays on".into();
         }
-        let on: Vec<u32> = TOPS.iter().filter_map(|s| game.worn(h, s)).collect();
+        let on: Vec<u32> = tops().filter_map(|s| game.worn(h, &s)).collect();
         if on.is_empty() {
-            return "shirt: nothing to take off".into();
+            let others: Vec<&str> = OTHERS.into_iter().filter(|s| game.worn(h, s).is_some()).collect();
+            return format!("shirt: nothing to take off, there is {others:?}");
         }
         let Some(copy) = game.clothes_aside(h) else { return "shirt: the clothes could not be put aside, it stays on".into() };
         for kit in &on {
             game.strip(h, *kit);
         }
         self.off = Some((h, copy));
-        let left = TOPS.iter().filter(|s| game.worn(h, s).is_some()).count();
+        let left = tops().filter(|s| game.worn(h, s).is_some()).count();
         format!("shirt: off, {} pieces, {left} left", on.len())
     }
 

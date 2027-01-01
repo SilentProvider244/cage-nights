@@ -562,3 +562,19 @@ fn nobody_is_kept_busy_by_mashing() {
         assert!((from..=to).contains(&won) && hits >= 5.0, "{id}: {won}");
     }
 }
+
+/// On the evening of 1.6.1 one of them knelt on the player for two and a half minutes: no order was followed, no blow counted.
+#[test]
+fn whoever_hangs_on_is_parted() {
+    for seed in 0..40 {
+        let r = run(against(seed as usize % 22, 2, seed), World { punches: 0.0, moving: 0.0, obeys: 0.0, own: 0.0, ..CASUAL }, seed, |_, look| look.dist = 0.5);
+        let first = r.events.iter().find(|(_, e)| *e == Event::Apart(Side::B)).map(|p| p.0);
+        assert!(first.is_some_and(|t| t < 10.0), "seed {seed}: {first:?}");
+    }
+    // Nobody is taken out of a bout that goes on.
+    let mut parted = 0;
+    for seed in 0..40 {
+        parted += count(&run(against(seed as usize % 22, 2, seed), CASUAL, seed, |_, look| look.dist = 0.7), |e| matches!(e, Event::Apart(_)));
+    }
+    assert!(parted < 8, "{parted}");
+}
