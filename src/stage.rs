@@ -16,6 +16,8 @@ pub const BOARDS: [u64; 4] = [0x9AA1_5794_AA59_AB98, 0x10A4_08AE_1C50_C8B9, 0x73
 pub const HOST: u64 = 0x83A3_FD67_BAE4_C21F;
 /// Hospital staff with a second job.
 pub const DOCTORS: [u64; 2] = [0x7462_BBDC_EB2B_8C3B, 0x8EB4_DCF5_D5E5_A2D4];
+/// What Crane has on in his picture. Not known yet: 0.
+const LOOK: u32 = 0;
 /// How long the camera looks at the two before the bell.
 pub const OPENING: f32 = 4.6;
 /// Height, range and strength of the light at every lamp, range and strength of the one over the cage.
@@ -313,6 +315,9 @@ pub struct Stage {
     /// For measuring: height, range and strength of a light where each lamp stands, and of one over the cage.
     #[cfg(feature = "auto")]
     pub try_light: Option<[f32; 5]>,
+    /// For measuring: the move that is shown as a block.
+    #[cfg(feature = "auto")]
+    pub try_block: u32,
     /// For measuring: no order to swing from the bout.
     #[cfg(feature = "auto")]
     pub mute: bool,
@@ -320,6 +325,9 @@ pub struct Stage {
     #[cfg(feature = "auto")]
     pub try_old: bool,
     dim_again: f32,
+    light_told: f32,
+    /// Parts that were told to be dark or to throw no shadow, and how often.
+    dimmed: Vec<(Handle, u32)>,
     /// Where the lamps of the place stand.
     lights: Vec<V3>,
     room: crate::room::Room,
@@ -547,6 +555,8 @@ const CALM: f32 = 3.5;
 
 /// Blows that were seen to come when one of ours was told to throw them.
 const SWINGS: [u32; 3] = [0x8969_9327, 0xF8AD_0921, 0x9FC9_3ED3];
+/// Moves of the game that are a block with bare fists. None known yet: nothing is shown then.
+const BLOCKS: [u32; 0] = [];
 /// What they are at has to be over before they follow.
 const LETS_GO: f32 = 0.05;
 /// After an order to swing nothing else is asked of them for so long.
@@ -741,10 +751,14 @@ impl Stage {
             #[cfg(feature = "auto")]
             try_light: None,
             #[cfg(feature = "auto")]
+            try_block: 0,
+            #[cfg(feature = "auto")]
             mute: false,
             #[cfg(feature = "auto")]
             try_old: false,
             dim_again: 0.0,
+            light_told: 20.0,
+            dimmed: Vec::new(),
             lights: Vec::new(),
             room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
@@ -1351,6 +1365,9 @@ impl Stage {
                 game.neutral(h, self.player.map(|p| p.h));
                 game.place(h, job.at, job.heading);
                 game.scenario(h, "stand_armscrossed");
+                // The same man every night, as he is in the phone. He comes in what the game gives him otherwise.
+                let (came, wears) = (game.outfit(h), LOOK != 0 && game.wear(h, LOOK));
+                self.notes.push(format!("Crane came in {came:08X}, told to wear {LOOK:08X}: {wears}"));
                 self.host = Some(h);
                 self.post = (job.at, job.heading, 0.0);
             }
@@ -1400,10 +1417,20 @@ impl Stage {
     }
 
     /// Where Crane is right now.
-    /// For his picture in the phone.
     #[cfg(feature = "auto")]
     pub fn crane_himself(&self) -> Option<Handle> {
         self.host
+    }
+
+    /// Another one of him, in whatever the game gives him this time.
+    #[cfg(feature = "auto")]
+    pub fn another_crane(&mut self, game: &mut Game) -> Option<V3> {
+        let (at, way, _) = self.post;
+        if let Some(h) = self.host.take() {
+            game.delete_ped(h);
+        }
+        self.jobs.push_back(Job { what: What::Host, model: HOST, at, heading: way, t: 0.0, asked: false, before: Vec::new(), tries: 0, ticket: None, got: None });
+        Some(at)
     }
 
     pub fn crane(&self, game: &mut Game) -> Option<V3> {
@@ -1673,6 +1700,22 @@ impl Stage {
         self.notes.push(format!("{side:?} slips away from the fence"));
     }
 
+    /// The arms go up, and everybody can see that the next blow will not get through.
+    pub fn arms_up(&mut self, game: &mut Game, side: Side) {
+        #[cfg(feature = "auto")]
+        let known: Vec<u32> = if self.try_block == 0 { BLOCKS.to_vec() } else { vec![self.try_block] };
+        #[cfg(not(feature = "auto"))]
+        let known: Vec<u32> = BLOCKS.to_vec();
+        if known.is_empty() {
+            return;
+        }
+        let action = known[self.rng.below(known.len())];
+        let Some(foe) = self.foe_of(game, side) else { return };
+        let Some(p) = self.who(side).filter(|p| p.goes.is_none() && p.rise.is_none()) else { return };
+        game.stop_tasks(p.h);
+        p.goes = Some((foe, action, LETS_GO));
+    }
+
     /// One swing now. Told to box on without a certain blow, or to throw one while busy with something else, nobody in this
     /// game follows. They let go of what they are at, and go into it again with the blow.
     pub fn strike(&mut self, game: &mut Game, side: Side) {
@@ -1792,10 +1835,22 @@ impl Stage {
         if self.try_old {
             return;
         }
+        // Once for every part, and twice more while it may still be loading. After that they are left alone.
         self.dim_again -= dt;
         if self.dim_again <= 0.0 {
             self.dim_again = 2.0;
             for h in self.fence.clone() {
+                let times = match self.dimmed.iter_mut().find(|d| d.0 == h) {
+                    Some(d) => &mut d.1,
+                    None => {
+                        self.dimmed.push((h, 0));
+                        &mut self.dimmed.last_mut().expect("just put there").1
+                    }
+                };
+                if *times >= 3 {
+                    continue;
+                }
+                *times += 1;
                 let model = game.model(h);
                 if model == LAMP {
                     game.intensity(h, 0.0);
@@ -1803,6 +1858,8 @@ impl Stage {
                     game.no_shadow(h);
                 }
             }
+            let fence = &self.fence;
+            self.dimmed.retain(|d| fence.contains(&d.0));
         }
         let Some(ring) = self.ring.filter(|_| self.lit && self.lamps) else { return };
         #[cfg(feature = "auto")]
@@ -1821,6 +1878,19 @@ impl Stage {
 
     /// Every frame while the cage stands.
     pub fn hold(&mut self, game: &mut Game, dt: f32) {
+        self.hold_all(game, dt);
+        game.light_all();
+        self.light_told -= dt;
+        if self.light_told <= 0.0 {
+            self.light_told = 60.0;
+            let (with, without) = crate::shine::count();
+            if with > 0 {
+                self.notes.push(format!("light: in {with} pictures, missing in {without}"));
+            }
+        }
+    }
+
+    fn hold_all(&mut self, game: &mut Game, dt: f32) {
         if self.law_off || self.fighters.iter().any(Option::is_some) {
             game.no_incidents_now();
             game.street_stays_calm();
@@ -1970,12 +2040,6 @@ impl Stage {
 
     pub fn watching(&self) -> usize {
         self.crowd.len()
-    }
-
-    /// Men at the fence, for a picture in the phone of somebody else's mod.
-    #[cfg(feature = "auto")]
-    pub fn men(&self, game: &mut Game) -> Vec<Handle> {
-        self.crowd.iter().copied().filter(|h| game.exists(*h) && game.is_man(*h)).collect()
     }
 
     /// For measuring: everything stands, nobody is on the way, nobody films.
@@ -2326,6 +2390,7 @@ impl Stage {
 
     /// Gives everything back. Safe to call at any time and as often as wanted.
     pub fn strike_down(&mut self, game: &mut Game) {
+        game.light_all();
         self.drop_jobs(|_| true);
         self.let_go(game);
         for slot in 0..MEN {

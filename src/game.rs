@@ -134,6 +134,8 @@ const PUNCH_BUTTONS: [&str; 11] = [
     "INPUT_MELEE_ATTACK", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY", "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_ATTACK", "INPUT_ATTACK2",
     "INPUT_MELEE_GRAPPLE", "INPUT_MELEE_GRAPPLE_ATTACK", "INPUT_MELEE_GRAPPLE_ATTACK_LIGHT", "INPUT_MELEE_GRAPPLE_ATTACK_HEAVY", "INPUT_MELEE_COUNTER",
 ];
+/// Crane's picture, as the script loads it: the game's key for the name "cage_nights_crane".
+const FACE: u64 = 0xEF5D_58DE_3FDD_F997;
 /// How two groups feel about each other, at its worst.
 const HATES: u64 = 5;
 /// The sign on the map for a car the player owns.
@@ -191,11 +193,13 @@ pub struct Game {
     pub failed: BTreeMap<&'static str, u32>,
     /// Values stopped before they reached the game.
     pub refused: BTreeMap<&'static str, u32>,
+    /// For the next pictures.
+    lights: Vec<crate::shine::Light>,
 }
 
 impl Game {
     pub fn new(back: Box<dyn Backend>) -> Self {
-        Self { back, failed: BTreeMap::new(), refused: BTreeMap::new() }
+        Self { back, failed: BTreeMap::new(), refused: BTreeMap::new(), lights: Vec::new() }
     }
 
     fn call(&mut self, cmd: &'static Cmd, args: &[u64]) -> Option<[u64; 4]> {
@@ -746,6 +750,15 @@ impl Game {
         }
     }
 
+    /// What somebody has on, as the game numbers it.
+    pub fn outfit(&mut self, h: Handle) -> u32 {
+        self.call(&c::GET_EQUIPPED_OUTFIT, &h.0).map_or(0, |r| r[0] as u32)
+    }
+
+    pub fn wear(&mut self, h: Handle, outfit: u32) -> bool {
+        outfit != 0 && self.yes(&c::SET_PRESET_OUTFIT, &[h.0[0], h.0[1], outfit as u64])
+    }
+
     /// Back among their own.
     pub fn among_friends(&mut self, h: Handle) {
         if let Some(own) = self.call(&c::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, &h.0).map(|r| r[0] as u32).filter(|g| *g != 0) {
@@ -911,21 +924,31 @@ impl Game {
     /// Warm light from above, this frame.
     pub fn lamp(&mut self, at: V3) {
         if sane(at) {
-            self.call(&c::DRAW_LIGHT_WITH_RANGE, &[xy(at), f(at[2]), 255, 236, 205, f(14.0), f(6.0)]);
+            self.lights.push([xy(at), f(at[2]), 255, 236, 205, f(14.0), f(6.0)]);
+        }
+    }
+
+    /// Hands over what was collected. Drawn at once where nobody does it for us.
+    pub fn light_all(&mut self) {
+        let lights = std::mem::take(&mut self.lights);
+        if !crate::shine::lay(&lights) {
+            for l in lights {
+                self.call(&c::DRAW_LIGHT_WITH_RANGE, &l);
+            }
         }
     }
 
     /// A light without a lamp, this frame.
     pub fn shine(&mut self, at: V3, range: f32, strength: f32) {
         if sane(at) {
-            self.call(&c::DRAW_LIGHT_WITH_RANGE, &[xy(at), f(at[2]), 255, 240, 220, f(range), f(strength)]);
+            self.lights.push([xy(at), f(at[2]), 255, 240, 220, f(range), f(strength)]);
         }
     }
 
     /// A small warm light over somebody who is to be found at night.
     pub fn glow(&mut self, at: V3) {
         if sane(at) {
-            self.call(&c::DRAW_LIGHT_WITH_RANGE, &[xy(at), f(at[2]), 255, 196, 120, f(4.5), f(9.0)]);
+            self.lights.push([xy(at), f(at[2]), 255, 196, 120, f(4.5), f(9.0)]);
         }
     }
 
@@ -1086,7 +1109,7 @@ impl Game {
         const SMS: u64 = 1;
         let ms = (seconds.clamp(2.0, 20.0) * 1000.0) as u64;
         let name = who.as_ptr() as u64;
-        self.call(&c::VISE_PHONE_NOTIFY, &[joaat("cage_nights_crane") as u64, name, name, body.as_ptr() as u64, SMS, 0, ms]).is_some_and(|r| r[0] as u32 != 0)
+        self.call(&c::VISE_PHONE_NOTIFY, &[joaat("cage_nights_crane") as u64, name, name, body.as_ptr() as u64, SMS, FACE, ms]).is_some_and(|r| r[0] as u32 != 0)
     }
 
     pub fn end_subtitle(&mut self, id: u32) {
@@ -1165,11 +1188,6 @@ impl Game {
     /// How strong the lights of a thing of ours shine.
     pub fn intensity(&mut self, h: Handle, how: f32) {
         self.call(&c::SET_LIGHTS_INTENSITY, &[h.0[0], h.0[1], f(how)]);
-    }
-
-    #[cfg(feature = "auto")]
-    pub fn unhide(&mut self, h: Handle) {
-        self.call(&c::SET_ENTITY_VISIBLE, &[h.0[0], h.0[1], 1]);
     }
 
     #[cfg(feature = "auto")]

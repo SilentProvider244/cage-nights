@@ -435,6 +435,8 @@ impl Backend for Fake {
         if is(&c::SET_RELATIONSHIP_BETWEEN_GROUPS) { if a[0] != 5 || a[1] == 0 || a[2] == 0 { w.bad("groups".into()); } w.hates += 1; return one(0); }
         if is(&c::IS_CONTROL_PRESSED) { return one(0); }
         if is(&c::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH) { return one(7); }
+        if is(&c::GET_EQUIPPED_OUTFIT) { return one(5); }
+        if is(&c::SET_PRESET_OUTFIT) { if a[2] == 0 { w.bad("no outfit".into()); } return one(1); }
         if is(&c::SUPPRESS_SHADOW) { if a[2] != 1 { w.bad("shadow".into()); } w.shadowless += 1; return one(0); }
         if is(&c::SET_LIGHTS_INTENSITY) { if fl(a[2]) != 0.0 { w.bad("lamp".into()); } w.dimmed += 1; return one(0); }
         if is(&c::DRAW_LIGHT_WITH_RANGE) { if a[2] != 255 { w.bad("light".into()); } if fl(a[5]) == 14.0 { w.lamp += 1; } return one(0); }
@@ -1511,6 +1513,8 @@ fn strangers_box_until_the_player_steps_up() {
     r.until("the bout", 90.0, |s| s.fighting() && s.with_player());
     assert_eq!(r.w.borrow().lamp, 0, "this place has lamps of its own");
     assert!(r.w.borrow().shadowless > 20 && r.w.borrow().dimmed > 2, "the lamps throw the shadow of every wire again");
+    // And nobody keeps at them all evening: it was said that the light flickers every two seconds.
+    assert!(r.w.borrow().shadowless < 200, "{}", r.w.borrow().shadowless);
     r.until("the end", 400.0, |s| !s.fighting());
     r.run(12.0);
     // Left alone, the next two come.

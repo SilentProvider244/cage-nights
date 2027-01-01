@@ -2801,9 +2801,11 @@ impl Show {
                 self.announce("fight");
                 self.log.push(format!("{s:?} hangs on to the other one: parted"));
             }
+            Event::ArmsUp(s) => self.stage.arms_up(&mut self.game, s),
             Event::Turn(s, long, hit) => self.log.push(format!("{s:?} {} after {long:.1} s", if hit { "hit back" } else { "did not hit back" })),
             Event::Covers(s, long) => {
                 self.stage.covers(s);
+                self.stage.arms_up(&mut self.game, s);
                 self.covers += 1;
                 // Said the first time in a fight.
                 if self.covers == 1 && let Some(who) = self.last_foe {

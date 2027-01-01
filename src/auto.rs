@@ -30,6 +30,8 @@ pub struct Auto {
     pub firm: bool,
     /// The camera in front of Crane.
     cam: Option<u32>,
+    /// The longest one that held against a blow.
+    best_move: (f32, u32),
     /// Moves that may be a block, the ones seen, and where the search is.
     list: Vec<u32>,
     seen: Vec<u32>,
@@ -58,7 +60,7 @@ impl Default for Auto {
     fn default() -> Self {
         Self {
             todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, no_cage: matches!(PLAN, Some("bench" | "crowd")), frame: None, frames: Vec::new(), running: false, part: 0.0, near: 0.0, reacts: 0.0, starts: 0, far: false, turn: false, key: 0, hits: [0; 3],
-            walked: false, firm: false, cam: None, list: Vec::new(), seen: Vec::new(), look: 0, said: false, seen_at: None, spots: Vec::new(), best: None,
+            walked: false, firm: false, cam: None, best_move: (0.0, 0), list: Vec::new(), seen: Vec::new(), look: 0, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
 }
@@ -148,55 +150,29 @@ impl Show {
         if what == "firm" {
             a.firm = true;
             self.side_wait = self.side_wait.min(1.0);
-            // His face for the phone: with him, and the same place without him, to cut him out.
-            if let Some(h) = self.stage.crane_himself() && a.t < 14.0 {
-                let at = self.game.position(h).unwrap_or_default();
-                let way = self.game.heading(h);
-                let head = [at[0], at[1], at[2] + 0.66];
-                let from = [at[0] - way.sin() * 0.95, at[1] + way.cos() * 0.95, at[2] + 0.70];
+            // Crane ten times over: what he comes in, and a picture of it every time.
+            if let Some(h) = self.stage.crane_himself() && a.t > 3.0 && a.key < 10 {
+                let (at, way) = (self.game.position(h).unwrap_or_default(), self.game.heading(h));
+                let (head, from) = ([at[0], at[1], at[2] + 0.66], [at[0] - way.sin() * 1.1, at[1] + way.cos() * 1.1, at[2] + 0.70]);
                 match a.cam {
-                    None if a.t > 1.0 => {
-                        a.cam = self.game.camera(from, head, 30.0);
-                        self.test(format!("Porträt: Kamera {:?}", a.cam));
-                    }
-                    Some(id) if a.t > 13.0 => {
+                    None => a.cam = self.game.camera(from, head, 32.0),
+                    Some(id) => self.game.aim_camera(id, from, head),
+                }
+                self.game.shine([from[0], from[1], from[2] + 0.4], 4.0, 6.0);
+                a.near += dt;
+                if a.near > 3.2 {
+                    (a.near, a.key) = (0.0, a.key + 1);
+                    let outfit = self.game.outfit(h);
+                    self.test(format!("Crane {}: trägt {outfit:08X}", a.key));
+                    if a.key < 10 {
+                        self.stage.another_crane(&mut self.game);
+                    } else if let Some(id) = a.cam.take() {
                         self.game.end_camera(id);
-                        self.game.unhide(h);
-                        (a.cam, a.t) = (None, 14.0);
                     }
-                    Some(_) if a.t > 7.0 => self.game.hide(h),
-                    _ => {}
                 }
-                if a.cam.is_some() {
-                    self.game.shine([from[0], from[1], from[2] + 0.4], 4.0, 6.0);
-                }
-            }
-            // Four men at the fence, the same way, for Marlow in Home Invasions.
-            if (14.0..30.5).contains(&a.t) {
-                let k = ((a.t - 14.0) / 4.0) as usize;
-                let men = self.stage.men(&mut self.game);
-                if let Some(h) = men.get(k * men.len() / 4).copied().filter(|_| k < 4) {
-                    let at = self.game.position(h).unwrap_or_default();
-                    let way = self.game.heading(h);
-                    let (head, from) = ([at[0], at[1], at[2] + 0.66], [at[0] - way.sin() * 0.95, at[1] + way.cos() * 0.95, at[2] + 0.70]);
-                    match a.cam {
-                        None => a.cam = self.game.camera(from, head, 30.0),
-                        Some(id) => self.game.aim_camera(id, from, head),
-                    }
-                    self.game.shine([from[0], from[1], from[2] + 0.4], 4.0, 6.0);
-                    if a.near != k as f32 + 1.0 {
-                        a.near = k as f32 + 1.0;
-                        let model = self.game.model(h);
-                        self.test(format!("Porträt Mann {}: Figur {model:016X}", k + 1));
-                    }
-                } else if let Some(id) = a.cam.take() {
-                    self.game.end_camera(id);
-                }
-            } else if a.t > 30.5 && let Some(id) = a.cam.take() {
-                self.game.end_camera(id);
             }
             // Three kinds of light while the player stands outside.
-            let light = [None, Some([3.6, 22.0, 400.0, 11.0, 600.0]), Some([3.6, 24.0, 600.0, 10.0, 400.0])][((a.t - 30.5) / 7.0).clamp(0.0, 2.0) as usize];
+            let light = [None, Some([3.6, 22.0, 400.0, 11.0, 600.0]), Some([3.6, 24.0, 600.0, 10.0, 400.0])][((a.t - 38.0) / 5.0).clamp(0.0, 2.0) as usize];
             if self.stage.try_light != light {
                 self.stage.try_light = light;
                 self.test(format!("Licht {light:?}"));
@@ -204,6 +180,9 @@ impl Show {
             let swings = self.bout.as_ref().filter(|b| self.side && b.age > 12.0).map(|b| [b.c[0].thrown, b.c[1].thrown]);
             if swings.is_some() || a.t > 60.0 {
                 self.test(format!("Gleiche Firma nach 12 s: Schläge {swings:?}"));
+                if let Some(id) = a.cam.take() {
+                    self.game.end_camera(id);
+                }
                 self.finish("measured");
                 (a.firm, a.now, self.side_wait, self.stage.try_light) = (false, None, 99.0, None);
             }
@@ -554,6 +533,9 @@ impl Show {
                 a.reacts += if t > 0.95 { dt } else { 0.0 };
             }
             if t + dt >= EACH {
+                if a.reacts > a.best_move.0 {
+                    a.best_move = (a.reacts, move_);
+                }
                 self.test(format!("Gegner soll {move_:08X}: {:.2} s gesehen, davon {:.2} s nach einem Treffer, Abstand {far:.1}", a.near, a.reacts));
             }
             return;
@@ -562,7 +544,8 @@ impl Show {
         self.stage.mute = false;
         let since = a.part - SEARCH - n as f32 * EACH;
         if since - dt <= 0.0 {
-            self.test("Dauerschläge beginnen".into());
+            self.stage.try_block = a.best_move.1;
+            self.test(format!("Dauerschläge beginnen, als Block gezeigt: {:08X}, hielt {:.2} s", a.best_move.1, a.best_move.0));
             a.hits = [0; 3];
         }
         let Some(b) = self.bout.as_ref() else { return };

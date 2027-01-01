@@ -186,6 +186,8 @@ pub enum Event {
     Guard(Side),
     /// Covers up after a flurry of the player, for at least so long, and hits back out of it: `fists_rest` until then.
     Covers(Side, f32),
+    /// Puts the arms up: the next blow, if it comes soon, is caught.
+    ArmsUp(Side),
     /// They hang on to each other, mostly on the floor: the game lets nobody go by itself. The referee parts them.
     Apart(Side),
     /// The cover is over after so long, with or without a blow of theirs.
@@ -255,6 +257,8 @@ pub struct Corner {
     turn: Option<f32>,
     /// It was plain hammering that made them cover up.
     hammered: bool,
+    /// The arms are up for the next blow, for this long.
+    arms: f32,
     /// So many answers to it are out, and more follow.
     answers: u32,
     group: Option<Group>,
@@ -286,7 +290,7 @@ impl Corner {
         Self {
             style, hp, max, tank: 100.0, downs: 0, thrown: 0, landed: 0, ordered: 0, refused: 0, dealt: 0.0, fouls: 0,
             guard: 0.0, tired: false, points_off: 0.0, swing: None, since_swing: 99.0, next: 1.2, waiting: None,
-            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, storm: 0, bears: 4, turn: None, hammered: false, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
+            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, storm: 0, bears: 4, turn: None, hammered: false, arms: 0.0, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
             dry: 0, react_for: 0.0, dead_for: 0.0, stun: 0.0, steady: 0.0, plan: Plan::Box, plan_for: 4.0,
         }
     }
@@ -735,8 +739,10 @@ impl Bout {
         v.in_flurry = if v.since_hit < FLURRY { v.in_flurry + 1 } else { 1 };
         v.storm = if v.since_hit < STORM { v.storm + 1 } else { 1 };
         let caught = v.style.map_or(0.0, |s| (BLOCKS + s.guard * 0.2).min(0.5));
-        let quick = v.since_hit < FLURRY && v.in_flurry >= 1;
-        let arms = quick && !guard && !g.cold && self.rng.chance(caught);
+        // Seen before it happens: the arms went up after the blow before this one.
+        let arms = v.arms > 0.0 && !guard && !g.cold;
+        v.arms = if self.rng.chance(caught) { FLURRY } else { 0.0 };
+        let up = v.arms > 0.0;
         let (weight, mut took) = match g.sum {
             _ if g.cold => (Weight::Heavy, 11.0),
             ..=14 => (Weight::Light, 4.5),
@@ -758,6 +764,9 @@ impl Bout {
             took *= HASTY;
         }
         self.land(on, weight, took, guard || arms, true, out);
+        if up && self.phase == Phase::Fight && self.c[on.i()].turn.is_none() {
+            out.push(Event::ArmsUp(on));
+        }
         // In the real game every blow makes them flinch, and nothing they are told gets them out of it: whoever kept the
         // button going landed sixty-four blows and took three. So a flurry ends, and the other one has a turn.
         if self.phase == Phase::Fight && self.over().is_none() && (self.c[on.i()].storm >= self.c[on.i()].bears || self.c[on.i()].in_flurry >= SERIES) {
@@ -900,6 +909,7 @@ impl Bout {
         c.tank = (c.tank + dt * 3.2).min(100.0);
         c.stun = (c.stun - dt).max(0.0);
         c.steady = (c.steady - dt).max(0.0);
+        c.arms = (c.arms - dt).max(0.0);
         c.since_hit += dt;
         if c.since_hit > 1.0 + FLURRY {
             (c.unanswered, c.answers) = (0, 0);

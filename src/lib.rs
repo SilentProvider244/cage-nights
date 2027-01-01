@@ -14,6 +14,7 @@ mod tuner;
 mod word;
 mod room;
 mod shirt;
+mod shine;
 pub mod places;
 pub mod show;
 pub mod sound;
@@ -514,6 +515,8 @@ impl NativeMod for CageNights {
         c.register_button("stop", &own("End the evening"), &own("Takes everything down and gives an open bet back."), stop, 0);
         let watched = record::watch(host);
         self.shared.log(if watched { "criminal profile: watched, fights stay out of it" } else { "criminal profile: not reachable, punches count against you" });
+        let light = shine::watch(&host);
+        self.shared.log(if light { "light: in every picture" } else { "light: only when we are called" });
         self.bridge.register_bridge();
         self.shared.log(&format!("{NAME} {} is loaded", env!("CARGO_PKG_VERSION")));
         Ok(())
