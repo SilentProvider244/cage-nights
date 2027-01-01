@@ -17,7 +17,7 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 **Records.** Every fighter has a record, and every bout in the cage counts for it. Winners get stronger, and the odds follow the records. Whoever was beaten up starts the next bout with less on the bar, you as well: yours is back after five minutes, a knockout takes longer.
 
-**How.** Fight with the game's own fists. Both have a bar: turquoise is you, yellow is the other one. On the floor, hammer **E** to get up before ten. A referee keeps the other one off whoever is down. Hitting somebody on the floor costs a warning, then points, then the fight. Leaving the cage for eight seconds loses it. Weapons do not work in the cage or right around it, and the police stay away while you fight. Hip-hop plays from the game's own radio, metal in Survival.
+**How.** Fight with the game's own fists. Both have a bar: turquoise is you, yellow is the other one. On the floor, hammer **E** to get up before ten. A referee keeps the other one off whoever is down. Hitting somebody on the floor costs a warning, then points, then the fight. Leaving the cage for eight seconds loses it. Weapons are put away in the cage and right around it, and the police stay away while you fight. Hip-hop plays from the game's own radio, metal in Survival.
 
 ![A fight](docs/fight.jpg)
 
@@ -31,7 +31,7 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 **Police.** Now and then they storm a fight. Get away and your winnings of the night stay yours, get caught and they are gone.
 
-**To your taste.** In the settings: half the people around the cage, parked cars that light it up, one to three fights before yours on a full card, and *Shirt off* for Jason (off by default, other clothing mods may mind).
+**To your taste.** In the settings: half the people around the cage, two parked cars that light it up (off by default), one to three fights before yours on a full card, and *Shirt off* for Jason (off by default, other clothing mods may mind).
 
 **Your own places.** *Bring the cage here*, then *Keep this cage here*: it stays on your map with a pin, six at most. At a closed cage you can wait until 22:00 where Crane will stand.
 
