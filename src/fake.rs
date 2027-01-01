@@ -1458,6 +1458,22 @@ fn a_running_bout_outlasts_closing_time() {
 }
 
 /// A place that is alive before anybody asks: two strangers box, and they stop when the player wants the cage.
+/// Four bouts of the real game had two from the same kind of firm in it, and nobody threw a punch.
+#[test]
+fn two_of_the_same_firm_box_as_well() {
+    let mut r = Rig::new("firm");
+    r.w.borrow_mut().friends = true;
+    r.fights = false;
+    let place = &PLACES[1];
+    r.w.borrow_mut().hour = 23;
+    r.w.borrow_mut().me().at = [place.host.0[0] + 1.5, place.host.0[1], place.at[2] + 1.0];
+    r.until("two strangers", 120.0, |s| s.fighting());
+    r.run(15.0);
+    assert!(r.w.borrow().hates > 0);
+    let line = r.show.log.iter().rev().find(|l| l.contains(" Fight round ")).unwrap().clone();
+    assert!(!line.contains("A hp") || line.matches("swings 0 ").count() < 2, "{line}");
+}
+
 #[test]
 fn strangers_box_until_the_player_steps_up() {
     let mut r = Rig::new("strangers");

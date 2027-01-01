@@ -171,8 +171,32 @@ impl Show {
                     self.game.shine([from[0], from[1], from[2] + 0.4], 4.0, 6.0);
                 }
             }
+            // Four men at the fence, the same way, for Marlow in Home Invasions.
+            if (14.0..30.5).contains(&a.t) {
+                let k = ((a.t - 14.0) / 4.0) as usize;
+                let men = self.stage.men(&mut self.game);
+                if let Some(h) = men.get(k * men.len() / 4).copied().filter(|_| k < 4) {
+                    let at = self.game.position(h).unwrap_or_default();
+                    let way = self.game.heading(h);
+                    let (head, from) = ([at[0], at[1], at[2] + 0.66], [at[0] - way.sin() * 0.95, at[1] + way.cos() * 0.95, at[2] + 0.70]);
+                    match a.cam {
+                        None => a.cam = self.game.camera(from, head, 30.0),
+                        Some(id) => self.game.aim_camera(id, from, head),
+                    }
+                    self.game.shine([from[0], from[1], from[2] + 0.4], 4.0, 6.0);
+                    if a.near != k as f32 + 1.0 {
+                        a.near = k as f32 + 1.0;
+                        let model = self.game.model(h);
+                        self.test(format!("Porträt Mann {}: Figur {model:016X}", k + 1));
+                    }
+                } else if let Some(id) = a.cam.take() {
+                    self.game.end_camera(id);
+                }
+            } else if a.t > 30.5 && let Some(id) = a.cam.take() {
+                self.game.end_camera(id);
+            }
             // Three kinds of light while the player stands outside.
-            let light = [None, Some([3.6, 22.0, 400.0, 11.0, 600.0]), Some([3.6, 24.0, 600.0, 10.0, 400.0])][((a.t - 14.0) / 7.0).clamp(0.0, 2.0) as usize];
+            let light = [None, Some([3.6, 22.0, 400.0, 11.0, 600.0]), Some([3.6, 24.0, 600.0, 10.0, 400.0])][((a.t - 30.5) / 7.0).clamp(0.0, 2.0) as usize];
             if self.stage.try_light != light {
                 self.stage.try_light = light;
                 self.test(format!("Licht {light:?}"));

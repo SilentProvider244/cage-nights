@@ -143,8 +143,8 @@ fn balance() {
         println!("{:16} rung {tier}: casual {casual:.2} lazy {lazy:.2} sharp {sharp:.2}, {age:.0} s, {hits:.0} hits taken", fighters()[who].name);
         assert!(hits > 6.0, "opponents have to land");
         assert!((25.0..230.0).contains(&age));
-        // The top of the ladder is meant to be hard for everybody.
-        assert!(sharp > if tier == 4 { 0.45 } else { 0.6 } && lazy < 0.6 && sharp > lazy);
+        // The top of the ladder is meant to be hard for everybody, and since 1.6.2 they catch more: 0.38 against Vera, 0.46 before.
+        assert!(sharp > if tier == 4 { 0.33 } else { 0.6 } && lazy < 0.6 && sharp > lazy);
     }
     let (first, ..) = wins(by_id("tito").unwrap(), 0, CASUAL);
     let (last, ..) = wins(by_id("ruslan").unwrap(), 4, CASUAL);
@@ -167,10 +167,11 @@ fn hammering_away_is_answered() {
         }
         let (won, every) = (won as f32 / 200.0, age / swings as f32);
         println!("{id:8} rung {tier}: the hammering player wins {won:.2}, {:.0} s, a swing every {every:.1} s, {:.0} hits taken", age / 200.0, took as f32 / 200.0);
-        all.push((id, tier, won, every));
+        all.push((id, tier, won, every, took as f32 / 200.0));
     }
-    for (id, tier, won, every) in all {
-        assert!(every < 6.0, "{id} stands there and takes it");
+    for (id, tier, won, every, took) in all {
+        // Not so often as before, but what comes out of the cover lands.
+        assert!(every < 6.6 && took > 7.5, "{id} stands there and takes it");
         assert!(won < [1.01, 0.95, 0.85, 0.8, 0.7][tier as usize] && won > 0.15, "{id}: {won}");
     }
 }
@@ -577,4 +578,40 @@ fn whoever_hangs_on_is_parted() {
         parted += count(&run(against(seed as usize % 22, 2, seed), CASUAL, seed, |_, look| look.dist = 0.7), |e| matches!(e, Event::Apart(_)));
     }
     assert!(parted < 8, "{parted}");
+}
+
+/// The way it was played in the real game on the evening of 1.6.1: a blow about every second. 1.6.0 caught three of
+/// sixty-four of those, and hit back three times.
+#[test]
+fn a_good_part_of_the_blows_is_caught() {
+    let evening = World { punches: 2.2, moving: 0.2, mash: 6.0, obeys: 0.5, own: 0.25, real_hits: 0.0, flinch: 0.5, deaf: true };
+    for (who, w) in [("his own pace", evening), ("hammering", REAL_MASHER)] {
+        let (mut all, mut caught, mut back, mut age, mut won) = (0, 0, 0, 0.0, 0);
+        for seed in 0..200 {
+            let r = run(against(by_id("dre").unwrap(), 3, seed), w, seed + 77, |_, _| {});
+            all += count(&r, |e| matches!(e, Event::Hit { on: Side::B, .. }));
+            caught += count(&r, |e| matches!(e, Event::Hit { on: Side::B, blocked: true, .. }));
+            back += count(&r, |e| matches!(e, Event::Hit { on: Side::A, .. }));
+            won += matches!(r.end, End::Win(Side::A, _)) as u32;
+            age += r.age / 60.0;
+        }
+        println!("{who}: {:.0} blows a minute, {:.0} caught, {:.1} come back, wins {:.2}", all as f32 / age, caught as f32 / age, back as f32 / age, won as f32 / 200.0);
+        assert!(caught as f32 / age > 11.0 && back as f32 / age > 6.0 && won > 60, "{who}");
+    }
+}
+
+/// Who holds the button takes little, and a flinch in the middle of hammering is no block.
+#[test]
+fn only_the_button_blocks_for_somebody_who_hammers() {
+    let all = |button: bool| -> (usize, usize) {
+        let mut n = (0, 0);
+        for seed in 0..60 {
+            let r = run(against(seed as usize % 22, 3, seed), REAL_MASHER, seed, |_, look| (look.f[0].react, look.f[0].blocks) = (true, button));
+            n.0 += count(&r, |e| matches!(e, Event::Hit { on: Side::A, .. }));
+            n.1 += count(&r, |e| matches!(e, Event::Hit { on: Side::A, blocked: true, .. }));
+        }
+        n
+    };
+    let (with, without) = (all(true), all(false));
+    assert!(with.1 == with.0 && without.1 * 4 < without.0, "{with:?} {without:?}");
 }

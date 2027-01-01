@@ -17,7 +17,7 @@ const CLINCH: (f32, f32, f32) = (0.8, 4.0, 2.8);
 /// An order nobody followed after this long is given again.
 const UNHEARD: f32 = 0.9;
 /// Out of a flinch the game follows at once or not at all.
-const UNHEARD_PRESSED: f32 = 0.6;
+const UNHEARD_PRESSED: f32 = 0.45;
 /// Whoever took so many blows without a swing of their own hits back through the next ones.
 const ENOUGH: u32 = 3;
 /// Blows closer together than this are a flurry (seconds), and from the fourth on there is less behind them.
@@ -25,20 +25,24 @@ const FLURRY: f32 = 1.1;
 /// A flinch of the game is over after so long, and before that no order is followed.
 const COVER: f32 = 0.7;
 /// The button does nothing until the answer has come, and never longer than this: more than that feels broken.
-const COVER_MOST: f32 = 1.7;
+const COVER_MOST: f32 = 1.4;
 /// A blow begins 0.14 to 0.27 s after its order. Told again before that, it never comes.
-const UNHEARD_COVERED: f32 = 0.5;
+const UNHEARD_COVERED: f32 = 0.38;
 /// Closer together than this: the button is never let go. Measured at 0.73.
 const STORM: f32 = 0.85;
 const HASTY: f32 = 0.55;
+/// So many in a row at an ordinary pace, and they cover up as well.
+const SERIES: u32 = 6;
 /// From the third of those on hardly anything is behind them.
-const MASHED: f32 = 0.35;
+const MASHED: f32 = 0.3;
 /// So many of those are caught with the arms, and more by those who are good at it.
-const BLOCKS: f32 = 0.35;
+const BLOCKS: f32 = 0.42;
+/// What still gets through the arms.
+const THROUGH: f32 = 0.92;
 /// A blow into the middle of it hurts more.
 const RUNS_INTO: f32 = 1.35;
 /// Whoever hammered away stands wide open to the answer out of the cover.
-const OPEN_TO: f32 = 2.1;
+const OPEN_TO: f32 = 1.7;
 /// A fighter gets a new task at most this often.
 pub const TASK_GAP: f32 = 4.0;
 const COUNT_TO: f32 = 10.0;
@@ -249,6 +253,8 @@ pub struct Corner {
     bears: u32,
     /// Their turn: since when they cover up.
     turn: Option<f32>,
+    /// It was plain hammering that made them cover up.
+    hammered: bool,
     /// So many answers to it are out, and more follow.
     answers: u32,
     group: Option<Group>,
@@ -280,7 +286,7 @@ impl Corner {
         Self {
             style, hp, max, tank: 100.0, downs: 0, thrown: 0, landed: 0, ordered: 0, refused: 0, dealt: 0.0, fouls: 0,
             guard: 0.0, tired: false, points_off: 0.0, swing: None, since_swing: 99.0, next: 1.2, waiting: None,
-            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, storm: 0, bears: 4, turn: None, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
+            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, storm: 0, bears: 4, turn: None, hammered: false, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
             dry: 0, react_for: 0.0, dead_for: 0.0, stun: 0.0, steady: 0.0, plan: Plan::Box, plan_for: 4.0,
         }
     }
@@ -660,7 +666,7 @@ impl Bout {
             took *= 1.7;
         }
         if self.c[s.i()].turn.is_some() {
-            took *= OPEN_TO;
+            took *= if self.c[s.i()].hammered { OPEN_TO } else { 1.0 };
         } else if swing.answer {
             took *= RUNS_INTO;
         }
@@ -722,17 +728,15 @@ impl Bout {
         }
         let g = *g;
         v.group = None;
-        let mut guard = v.guard > 0.0;
+        let guard = v.guard > 0.0;
         let tired = v.tired;
         let hasty = v.since_hit < FLURRY && v.in_flurry >= 3;
         let mashed = v.since_hit < STORM && v.storm >= 2;
         v.in_flurry = if v.since_hit < FLURRY { v.in_flurry + 1 } else { 1 };
         v.storm = if v.since_hit < STORM { v.storm + 1 } else { 1 };
-        let caught = v.style.map_or(0.0, |s| (BLOCKS + s.guard * 0.5).min(0.75));
+        let caught = v.style.map_or(0.0, |s| (BLOCKS + s.guard * 0.2).min(0.5));
         let quick = v.since_hit < FLURRY && v.in_flurry >= 1;
-        if quick && !guard && !g.cold && self.rng.chance(caught) {
-            guard = true;
-        }
+        let arms = quick && !guard && !g.cold && self.rng.chance(caught);
         let (weight, mut took) = match g.sum {
             _ if g.cold => (Weight::Heavy, 11.0),
             ..=14 => (Weight::Light, 4.5),
@@ -741,6 +745,8 @@ impl Bout {
         };
         if guard {
             took *= 0.35;
+        } else if arms && !mashed {
+            took *= THROUGH;
         }
         if tired {
             took *= 1.25;
@@ -748,15 +754,16 @@ impl Bout {
         if guard {
         } else if mashed {
             took *= MASHED;
-        } else if hasty {
+        } else if hasty && !arms {
             took *= HASTY;
         }
-        self.land(on, weight, took, guard, true, out);
+        self.land(on, weight, took, guard || arms, true, out);
         // In the real game every blow makes them flinch, and nothing they are told gets them out of it: whoever kept the
         // button going landed sixty-four blows and took three. So a flurry ends, and the other one has a turn.
-        if self.phase == Phase::Fight && self.over().is_none() && self.c[on.i()].storm >= self.c[on.i()].bears {
+        if self.phase == Phase::Fight && self.over().is_none() && (self.c[on.i()].storm >= self.c[on.i()].bears || self.c[on.i()].in_flurry >= SERIES) {
             let (bears, long) = (3 + self.rng.below(2) as u32, self.rng.range(2.2, 2.8));
             let v = &mut self.c[on.i()];
+            (v.hammered, v.in_flurry) = (v.storm >= v.bears, 0);
             (v.storm, v.bears, v.stun, v.waiting, v.hits_row) = (0, bears, 0.0, None, 0);
             // Out of the flinch first, then an answer and mostly another one.
             (v.unanswered, v.answers, v.tired) = (ENOUGH, 0, false);

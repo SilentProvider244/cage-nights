@@ -1972,6 +1972,12 @@ impl Stage {
         self.crowd.len()
     }
 
+    /// Men at the fence, for a picture in the phone of somebody else's mod.
+    #[cfg(feature = "auto")]
+    pub fn men(&self, game: &mut Game) -> Vec<Handle> {
+        self.crowd.iter().copied().filter(|h| game.exists(*h) && game.is_man(*h)).collect()
+    }
+
     /// For measuring: everything stands, nobody is on the way, nobody films.
     #[cfg(feature = "auto")]
     pub fn settled(&self) -> bool {
