@@ -6,7 +6,9 @@ pub const SIDES: usize = 8;
 const STEP: f32 = std::f32::consts::TAU / SIDES as f32;
 
 pub fn flat(a: V3, b: V3) -> f32 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    // Not hypot: that one asks for a newer glibc than anything else here.
+    let (x, y) = (a[0] - b[0], a[1] - b[1]);
+    (x * x + y * y).sqrt()
 }
 
 /// The angle of a direction. Taken in double: the single one of the newest C library is not there on older systems.
