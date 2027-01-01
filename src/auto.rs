@@ -85,7 +85,7 @@ impl Show {
                 self.auto = a;
             }
         }
-        if matches!(PLAN, Some("compare" | "flinch" | "answer" | "firm block")) {
+        if matches!(PLAN, Some("compare" | "flinch" | "answer")) {
             // Has to last.
             set.hurt = 0.3;
         }

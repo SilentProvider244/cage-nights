@@ -3024,6 +3024,9 @@ fn it_plays_by_itself() {
     }
     let told: Vec<_> = r.show.log.iter().filter(|l| l.starts_with("[TEST]")).collect();
     println!("{told:#?}");
+    if std::env::var("CAGE_ALL").is_ok() {
+        println!("{}", r.show.log.join("\n"));
+    }
     assert!(told.iter().any(|l| l.to_lowercase().contains("fertig")) && !told.iter().any(|l| l.contains("FEHLER")));
 }
 
