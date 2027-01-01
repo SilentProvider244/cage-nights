@@ -642,6 +642,10 @@ impl Backend for Fake {
             w.given = w.given.max(w.wanted);
             one(0)
         }
+        else if is(&c::SET_VEHICLE_ENGINE_ON) || is(&c::SET_VEHICLE_LIGHTS) || is(&c::SET_VEHICLE_DOORS_LOCKED) {
+            if !w.cars.contains(&id) || a[2] == 0 || a[2] > 2 { w.bad(format!("{short} {a:?}")); }
+            one(0)
+        }
         else if is(&c::IS_PED_MALE) { one(!w.woman as u64) }
         else if is(&c::GET_ITEMSLOT_KIT_FOR_PED) { one(w.clothes.get(&(a[2] as u32)).copied().unwrap_or(0) as u64) }
         else if is(&c::REMOVE_OUTFIT_KIT_FROM_PED) {
