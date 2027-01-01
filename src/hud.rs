@@ -349,6 +349,19 @@ pub fn draw(s: &Overlay, hud: &Hud) {
         p.text(mid, y - u * 1.6, &format!("{}:{:02}", t / 60, t % 60), 3.0, WHITE, 1);
         p.text(mid, y + u * 1.8, &f.round, 1.6, GREY, 1);
     }
+    // Four of them, side by side: the player in turquoise, whoever is after the player in yellow.
+    let n = hud.four.len() as f32;
+    for (i, m) in hud.four.iter().enumerate() {
+        let (w, gap, y) = (u * 21.0, u * 2.0, u * 4.6);
+        let x = mid - (n * w + (n - 1.0) * gap) / 2.0 + i as f32 * (w + gap);
+        let color = if i == 0 { YOU } else if m.after_you { FOE } else { WHITE };
+        let color = if m.out { fade(GREY, 0.6) } else { color };
+        p.fit(x, y - u * 2.6, &m.name, 1.9, w * 0.95, color, 0);
+        p.bar(x, y, w, u * 1.3, m.hp, color, false);
+        if m.out {
+            p.text(x + w, y - u * 2.4, t("out"), 1.6, color, 2);
+        }
+    }
     if let Some((who, n, up)) = &hud.count {
         let y = s.height * 0.27;
         if *n > 0 {
@@ -572,6 +585,13 @@ mod tests {
         let won = Hud { bet: Some((Some(true), "Bet won   +$90".into(), "Dre wins. Crane pays you $190.".into())), ..Hud::default() };
         let lost = Hud { bet: Some((Some(false), "Bet lost   -$2500".into(), "Britt wins. Your money was on Nico.".into())), ..Hud::default() };
         let plain = Hud { note: None, ..keys.clone() };
+        let one = |name: &str, hp, out, after_you| crate::show::FourView { name: name.into(), hp, out, after_you };
+        let four = Hud {
+            four: vec![one("You", 0.62, false, false), one("Marisol", 0.8, false, true), one("Ruslan", 0.35, false, false), one("Dre", 0.0, true, false)],
+            tags: vec![("Marisol".into(), [0.42, 0.4], 6.0, true), ("Ruslan".into(), [0.62, 0.42], 7.5, false)],
+            note: Some("Dre is out. 3 left.".into()),
+            ..Hud::default()
+        };
         // As the evening hands them over in German.
         crate::lang::set(1);
         let german = Hud {
@@ -586,7 +606,7 @@ mod tests {
             ..Hud::default()
         };
         crate::lang::set(0);
-        for (name, hud) in [("german", german), ("fight", fight), ("menu", menu), ("crane", crane), ("keys", keys), ("plain", plain), ("open", open), ("skip", skip), ("won", won), ("lost", lost)] {
+        for (name, hud) in [("german", german), ("fight", fight), ("menu", menu), ("crane", crane), ("keys", keys), ("plain", plain), ("open", open), ("skip", skip), ("won", won), ("lost", lost), ("four", four)] {
             for (w, h) in [(2560.0, 1440.0), (1280.0, 800.0), (50.0, 50.0)] {
                 let mut out = String::new();
                 draw(&paper(w, h, &mut out), &hud);

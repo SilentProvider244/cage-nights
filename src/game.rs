@@ -557,6 +557,11 @@ impl Game {
         self.call(&c::REQUEST_RAGDOLL_FOR_PED, &[h.0[0], h.0[1], p]);
     }
 
+    /// Keeps somebody who lies there down for longer.
+    pub fn stay_down(&mut self, h: Handle) {
+        self.call(&c::BLOCK_PED_GETUP_FOR_TIME, &[h.0[0], h.0[1], i(20_000)]);
+    }
+
     /// Opens the lock: the game plays its own way of getting up.
     pub fn release(&mut self, h: Handle) {
         self.call(&c::UNBLOCK_PED_GETUP, &h.0);
@@ -833,6 +838,40 @@ impl Game {
         let before = now();
         self.call(&c::SET_PED_BRAWLING_STYLE, &[h.0[0], h.0[1], joaat(style) as u64]);
         [before, self.call(&c::GET_PED_BRAWLING_STYLE, &h.0).map_or(0, |r| r[0] as u32)]
+    }
+
+    pub fn is_man(&mut self, h: Handle) -> bool {
+        self.yes(&c::IS_PED_MALE, &h.0)
+    }
+
+    /// What somebody wears in a slot, by the game's name for it.
+    pub fn worn(&mut self, h: Handle, slot: &str) -> Option<u32> {
+        self.call(&c::GET_ITEMSLOT_KIT_FOR_PED, &[h.0[0], h.0[1], joaat(slot) as u64]).map(|r| r[0] as u32).filter(|k| *k != 0)
+    }
+
+    pub fn strip(&mut self, h: Handle, kit: u32) {
+        self.call(&c::REMOVE_OUTFIT_KIT_FROM_PED, &[h.0[0], h.0[1], kit as u64]);
+    }
+
+    /// A copy of everything somebody has on, to be put on again.
+    pub fn clothes_aside(&mut self, h: Handle) -> Option<u32> {
+        let copy = self.call(&c::REQUEST_OUTFIT_COLLECTION, &[])?[0] as u32;
+        if matches!(copy, 0xFFFF | u32::MAX) {
+            return None;
+        }
+        if self.yes(&c::COPY_APPEARANCE_OF_PED_TO_OUTFIT_COLLECTION, &[h.0[0], h.0[1], copy as u64]) {
+            return Some(copy);
+        }
+        self.clothes_away(copy);
+        None
+    }
+
+    pub fn dress(&mut self, h: Handle, copy: u32) -> bool {
+        self.yes(&c::FORCE_APPLY_OUTFIT_AND_OVERRIDES, &[copy as u64, 0, h.0[0], h.0[1], 0, 0, 0])
+    }
+
+    pub fn clothes_away(&mut self, copy: u32) {
+        self.call(&c::RELEASE_OUTFIT_COLLECTION, &[copy as u64]);
     }
 
     /// Walks like somebody who was beaten up, 0 to 1. Zero gives the usual walk back.

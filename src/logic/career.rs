@@ -106,13 +106,16 @@ pub struct Career {
     pub grounds: Vec<Ground>,
     /// Fight nights since the police came.
     pub calm_nights: u32,
+    /// Fights of four, and how many of them were won.
+    pub fours: u32,
+    pub fours_won: u32,
 }
 
 impl Default for Career {
     fn default() -> Self {
         Self {
             version: 2, nights: 0, wins: 0, losses: 0, draws: 0, knockouts: 0, streak: 0, best_streak: 0, tier: 0, rung_wins: 0, champion: false,
-            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0, injuries: BTreeMap::new(), season: Season::default(), last_season: None, season_news: false, fought: false, grounds: Vec::new(), calm_nights: 0,
+            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0, injuries: BTreeMap::new(), season: Season::default(), last_season: None, season_news: false, fought: false, grounds: Vec::new(), calm_nights: 0, fours: 0, fours_won: 0,
         }
     }
 }

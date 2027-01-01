@@ -9,6 +9,7 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 **What.**
 - **Fight Night**: three rounds against somebody from your rung. A purse, a bet on yourself, five rungs, a belt at the top.
 - **Full card**: two bouts of others first, with a bet on each if you like, then you as the main event for one and a half times the purse. Win it and up to three more want a go, for half the purse each.
+- **Four in the cage**: you and three others, everyone against everyone. Each puts in the same, whoever goes down stays down, and the last one standing takes it all.
 - **Survival** ($100): six rounds, three opponents each. **Survival Hardcore** ($250): no last round. Your damage stays; after every round take the pot or go on.
 - **Bets**: Crane takes them, on two strangers or on yourself. He stands at the cage with his name over his head.
 
@@ -27,6 +28,8 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 **The crowd.** They film hot bouts, shout, and get bored when nobody throws anything. Before the bell the camera shows who you are up against.
 
 **Police.** Now and then they storm a fight. Get away and your winnings of the night stay yours, get caught and they are gone.
+
+**To your taste.** In the settings: half the people around the cage, one to three fights before yours on a full card, and *Shirt off* for Jason (off by default, other clothing mods may mind).
 
 **Your own places.** *Bring the cage here*, then *Keep this cage here*: it stays on your map with a pin, six at most. At a closed cage you can wait until 22:00 where Crane will stand.
 

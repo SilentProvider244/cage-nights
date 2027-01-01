@@ -2,6 +2,7 @@
 //! it back and is the only way out, whatever happened before.
 use crate::game::{Game, Handle, Made, Order, joaat};
 use crate::logic::bout::{Look, Side};
+use crate::logic::fray::MEN;
 use crate::logic::ring::{Ring, SIDES, V3, flat, heading, turn};
 use crate::logic::rng::Rng;
 use crate::logic::roster::CROWD;
@@ -244,14 +245,14 @@ pub struct Stage {
     pub ring: Option<Ring>,
     pub notes: Vec<String>,
     player: Option<Player>,
-    fighters: [Option<Person>; 2],
+    fighters: [Option<Person>; MEN],
     you: Option<Person>,
     /// On their way out of the cage, and how long already.
     leaving: Vec<(Person, f32)>,
     host: Option<Handle>,
     doctor: Option<Handle>,
     /// How the two throw their hands.
-    hands: [Option<&'static str>; 2],
+    hands: [Option<&'static str>; MEN],
     /// Everybody runs, for so long already.
     panic: Option<f32>,
     /// Crane's place, and how long he has been standing there undisturbed.
@@ -277,6 +278,8 @@ pub struct Stage {
     pub ways: [(u32, u32); 2],
     /// The two are boxing right now: whoever stands about is sent in again.
     pub live: bool,
+    /// Fewer people come to watch.
+    pub small: bool,
     /// Somebody is near enough to see the light.
     pub lit: bool,
     /// The place has lamps of its own.
@@ -290,7 +293,9 @@ pub struct Stage {
     fence: Vec<Handle>,
     gate: Option<Gate>,
     /// Directions of the two corners.
-    corners: [f32; 2],
+    corners: [f32; MEN],
+    /// Four in the cage: nobody is led to a corner of a bout.
+    four: bool,
     waited: f32,
     show_again: f32,
     looked: bool,
@@ -453,10 +458,174 @@ fn tend_rise(game: &mut Game, p: &mut Person, dt: f32, full: i32, ring: Ring, pl
     told
 }
 
+fn corners(a: f32, b: f32) -> [f32; MEN] {
+    [a, b, a, b]
+}
+
+/// What is the same for everybody who is looked at.
+#[derive(Clone, Copy)]
+struct Eye {
+    mine: Option<Handle>,
+    start: i32,
+    live: bool,
+    armed: bool,
+    ring: Ring,
+}
+
+/// What came of a look besides what the bout is told.
+#[derive(Default)]
+struct One {
+    at: V3,
+    /// Back into it, or something is stuck.
+    again: bool,
+    stuck: bool,
+    refused: u32,
+    down_again: Option<u32>,
+    /// The kind of order that was waited for, and whether a swing came.
+    way: Option<(usize, bool)>,
+}
+
+/// Looks at one body, and keeps the game's own health out of the way. Nothing when there is none.
+fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::logic::bout::Seen) -> Option<One> {
+    let Eye { mine, start, live, armed, ring } = *eye;
+    let mut one = One::default();
+    p.mute -= dt;
+    p.rest -= dt;
+    if !game.exists(p.h) {
+        seen.gone = true;
+        return None;
+    }
+    let Some(pos) = game.position(p.h) else {
+        seen.gone = true;
+        return None;
+    };
+    one.at = pos;
+    let health = game.health(p.h);
+    if p.mute <= 0.0 && health < p.health {
+        seen.lost = p.health - health;
+    }
+    p.health = health;
+    let me = mine == Some(p.h);
+    let full = if me { start } else { TOUGH };
+    let dead = if me { game.dead(p.h) } else { game.finished(p.h) };
+    p.dead = if dead { p.dead + dt } else { 0.0 };
+    // The game may kill somebody whose bar is not empty. They are brought back, and only given up when that fails.
+    seen.dead = dead && (me || p.dead > 3.0);
+    p.revive -= dt;
+    let limp = game.ragdoll(p.h) || game.getting_up(p.h);
+    // The game calls people lying who stand again. Only a body that is down lies.
+    let low = p.height.is_finite() && pos[2] - p.height < -0.3;
+    let called = game.knocked_out(p.h) || game.out(p.h) || (limp || low) && game.senseless(p.h);
+    // Stands at full height for a while and is still called unconscious: a mark the game forgot to take away.
+    let stands = called && !limp && !low && !dead && p.height.is_finite();
+    p.stands = if stands { p.stands + dt } else { 0.0 };
+    let cold = called && p.stands < 2.0;
+    let on_purpose = p.down > 0.0 || p.rise.is_some();
+    // Only an empty bar puts anybody down. Not in every frame: that made them twitch.
+    p.turn += dt;
+    let falls = cold || limp && (0.1..0.8).contains(&p.turn);
+    if (dead || falls && !on_purpose) && !me && p.revive <= 0.0 {
+        p.revive = if dead { 0.45 } else { 0.25 };
+        if on_purpose {
+            game.revive(p.h);
+            game.set_health(p.h, full);
+        } else {
+            // Their own blow is off, and the next one waits until they have shaken it off.
+            p.reel(0.4);
+            p.sent = None;
+            if dead || (0.1..0.8).contains(&p.turn) {
+                game.turn_down(p.h, full);
+                (p.turn, p.cut) = (9.0, true);
+            } else {
+                one.refused += 1;
+                game.refuse(p.h, full);
+                (p.turn, p.revive) = (0.0, 0.1);
+            }
+        }
+        p.health = game.health(p.h);
+        p.mute = p.mute.max(0.2);
+    }
+    seen.out_cold = !on_purpose && (cold || dead);
+    // Filled up again at once: only the bars of the bout decide. Never revives the dead.
+    let floor = if me { start * 7 / 10 } else { TOUGH * 9 / 10 };
+    if !dead && health < floor {
+        game.set_health(p.h, full);
+        p.health = game.health(p.h);
+    }
+    seen.floored = on_purpose || dead || limp;
+    p.down = (p.down - dt).max(0.0);
+    if p.down > 0.0 && p.rise.is_none() {
+        p.lying = if limp || low || cold { 0.0 } else { p.lying + dt };
+        // Told to lie there and does not.
+        if p.lying > 0.6 && p.drops < 4 {
+            p.lying = 0.0;
+            p.drops += 1;
+            p.knocked = p.drops % 2 == 1;
+            if p.knocked { game.knock_down(p.h, if me { 14_000 } else { 0 }) } else { game.drop_down(p.h, me) }
+            one.down_again = Some(p.drops);
+        }
+    }
+    if p.stun > 0.0 {
+        p.stun -= dt;
+        p.reeled += dt;
+        if p.stun <= 0.0 {
+            (p.reeled, p.firm) = (0.0, FIRM);
+        }
+    } else {
+        p.firm -= dt;
+    }
+    // Limp on the floor without having been put there: the game's own idea. Helped up, never left lying. Who only
+    // counts as unconscious but stands is woken above, and boxes on.
+    p.flat = if !on_purpose && !dead && limp && !me { p.flat + dt } else { 0.0 };
+    // The refusal has not helped, or somebody was only knocked over and stays there.
+    if p.flat > if cold { 1.4 } else { 3.0 } && !game.getting_up(p.h) {
+        p.flat = 0.0;
+        begin_rise(game, p, full);
+    }
+    let (blow, react) = game.melee(p.h);
+    p.blow = if blow { p.blow + dt } else { 0.0 };
+    // Shaken off, or their fight was cut off: back into it.
+    if p.cut && p.stun <= 0.0 && p.blow <= 0.0 && live && !me && !on_purpose && !limp {
+        p.cut = false;
+        one.again = true;
+    }
+    // No blow takes this long: the flag has been left behind.
+    let hangs = p.blow > 2.5;
+    p.ordered -= dt;
+    seen.fresh = std::mem::take(&mut p.fresh) && hangs;
+    seen.swing = blow && !hangs || hangs && p.ordered > 0.0 && !seen.floored;
+    seen.react = react;
+    seen.armed = me && armed;
+    if !seen.floored {
+        p.height = pos[2];
+    }
+    let (moved, busy) = (flat(pos, p.was) > 0.35, seen.swing || seen.floored || react || !live || p.stun > 0.0);
+    if moved || busy {
+        p.was = pos;
+        p.still = 0.0;
+    }
+    p.still += dt;
+    if let Some((way, t)) = p.sent {
+        let done = seen.swing || t > 0.9;
+        one.way = Some((way, seen.swing));
+        p.sent = (!done).then_some((way, t + dt));
+        if done && !seen.swing && !me {
+            // Nothing came of it: back to boxing by themselves.
+            one.again = true;
+        }
+    }
+    if live && !me && !seen.floored && (p.still > 4.0 || hangs && p.blow < 2.5 + dt * 1.5) {
+        one.stuck = true;
+        p.still = 0.0;
+    }
+    seen.in_ring = ring.inside(pos, 0.35);
+    Some(one)
+}
+
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, hands: [None; 2], panic: None, ring: None, notes: Vec::new(), player: None, fighters: [None; 2], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; 2], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -515,7 +684,7 @@ impl Stage {
         let ring = Ring { centre, inner, door };
         self.ring = Some(ring);
         self.player = Some(Player { h, health: game.health(h).max(1) });
-        self.corners = [door, door + std::f32::consts::PI];
+        self.corners = corners(door, door + std::f32::consts::PI);
         self.lamps = place.is_some_and(|p| p.things.iter().any(|t| t.0 == LAMP));
         let job = |what, model, at, heading| Job { what, model, at, heading, t: 0.0, asked: false, before: Vec::new(), tries: 0, ticket: None, got: None };
         let mut doctor_at: Option<V3> = None;
@@ -551,6 +720,7 @@ impl Stage {
             }
         }
         let size = place.map_or(14, |p| p.crowd);
+        let size = if self.small { size.div_ceil(2) } else { size };
         for i in 0..size {
             // The way to the door stays free.
             let a = door + 0.6 + (std::f32::consts::TAU - 1.2) * (i as f32 + 0.5) / size as f32;
@@ -648,9 +818,10 @@ impl Stage {
     /// The player turns away from the cage, which stays.
     pub fn leave(&mut self, game: &mut Game) {
         self.let_go(game);
-        for slot in 0..2 {
+        for slot in 0..MEN {
             self.send_out(game, slot);
         }
+        self.for_four(game, false);
         self.swing_gate(true);
         self.law_back(game);
     }
@@ -687,20 +858,23 @@ impl Stage {
 
     /// Orders a fighter into one of the two corners.
     pub fn call_in(&mut self, game: &mut Game, slot: usize, model: u64, hands: Option<&'static str>) {
-        let Some(ring) = self.ring.filter(|_| slot < 2) else { return };
+        let Some(ring) = self.ring.filter(|_| slot < MEN) else { return };
         self.hands[slot] = hands;
         self.send_out(game, slot);
         self.want(game, model);
         let you = game.player().and_then(|h| game.position(h));
         let pi = std::f32::consts::PI;
-        if slot == 0 {
+        if self.four {
+            // The player comes through the door, the others stand on the three other sides.
+            self.corners = [ring.door, ring.door + pi / 2.0, ring.door + pi, ring.door - pi / 2.0];
+        } else if slot == 0 {
             // Two of them: left and right of the door, so nobody walks through anybody.
-            self.corners = [ring.door + pi / 2.0, ring.door - pi / 2.0];
+            self.corners = corners(ring.door + pi / 2.0, ring.door - pi / 2.0);
         } else if self.fighters[0].is_none() && !self.jobs.iter().any(|j| j.what == What::Fighter(0)) {
             // Far from the player, wherever they stand in the cage.
             let at = you.filter(|p| ring.inside(*p, 0.0) && flat(*p, ring.centre) > 0.5);
             let a = at.map_or(ring.door, |p| crate::logic::ring::angle(p[1] - ring.centre[1], p[0] - ring.centre[0]));
-            self.corners = [a, a + pi];
+            self.corners = corners(a, a + pi);
         }
         // Everybody comes in through the door, from a spot in front of it where nobody stands.
         let taken: Vec<V3> = you.into_iter().chain(self.jobs.iter().filter(|j| matches!(j.what, What::Fighter(_))).map(|j| j.at)).collect();
@@ -1059,7 +1233,7 @@ impl Stage {
             game.delete_ped(p.h);
             self.removed += 1;
         }
-        for slot in 0..2 {
+        for slot in 0..MEN {
             let at = standing(self.corner(ring, slot));
             let facing = heading(at, ring.centre);
             if let Some(p) = self.fighters[slot].as_mut() {
@@ -1114,136 +1288,15 @@ impl Stage {
                 seen.gone = true;
                 continue;
             };
-            p.mute -= dt;
-            p.rest -= dt;
-            if !game.exists(p.h) {
-                seen.gone = true;
-                continue;
+            let eye = Eye { mine, start, live, armed, ring };
+            let Some(one) = sense(game, p, dt, &eye, seen) else { continue };
+            at[side.i()] = Some(one.at);
+            (again[side.i()], stuck[side.i()]) = (one.again, one.stuck);
+            refused += one.refused;
+            down_again = one.down_again.or(down_again);
+            if let Some((way, came)) = one.way {
+                ways[way].1 += came as u32;
             }
-            let Some(pos) = game.position(p.h) else {
-                seen.gone = true;
-                continue;
-            };
-            at[side.i()] = Some(pos);
-            let health = game.health(p.h);
-            if p.mute <= 0.0 && health < p.health {
-                seen.lost = p.health - health;
-            }
-            p.health = health;
-            let me = mine == Some(p.h);
-            let full = if me { start } else { TOUGH };
-            let dead = if me { game.dead(p.h) } else { game.finished(p.h) };
-            p.dead = if dead { p.dead + dt } else { 0.0 };
-            // The game may kill somebody whose bar is not empty. They are brought back, and only given up when that fails.
-            seen.dead = dead && (me || p.dead > 3.0);
-            p.revive -= dt;
-            let limp = game.ragdoll(p.h) || game.getting_up(p.h);
-            // The game calls people lying who stand again. Only a body that is down lies.
-            let low = p.height.is_finite() && pos[2] - p.height < -0.3;
-            let called = game.knocked_out(p.h) || game.out(p.h) || (limp || low) && game.senseless(p.h);
-            // Stands at full height for a while and is still called unconscious: a mark the game forgot to take away.
-            let stands = called && !limp && !low && !dead && p.height.is_finite();
-            p.stands = if stands { p.stands + dt } else { 0.0 };
-            let cold = called && p.stands < 2.0;
-            let on_purpose = p.down > 0.0 || p.rise.is_some();
-            // Only an empty bar puts anybody down. Not in every frame: that made them twitch.
-            p.turn += dt;
-            let falls = cold || limp && (0.1..0.8).contains(&p.turn);
-            if (dead || falls && !on_purpose) && !me && p.revive <= 0.0 {
-                p.revive = if dead { 0.45 } else { 0.25 };
-                if on_purpose {
-                    game.revive(p.h);
-                    game.set_health(p.h, full);
-                } else {
-                    // Their own blow is off, and the next one waits until they have shaken it off.
-                    p.reel(0.4);
-                    p.sent = None;
-                    if dead || (0.1..0.8).contains(&p.turn) {
-                        game.turn_down(p.h, full);
-                        (p.turn, p.cut) = (9.0, true);
-                    } else {
-                        refused += 1;
-                        game.refuse(p.h, full);
-                        (p.turn, p.revive) = (0.0, 0.1);
-                    }
-                }
-                p.health = game.health(p.h);
-                p.mute = p.mute.max(0.2);
-            }
-            seen.out_cold = !on_purpose && (cold || dead);
-            // Filled up again at once: only the bars of the bout decide. Never revives the dead.
-            let floor = if me { start * 7 / 10 } else { TOUGH * 9 / 10 };
-            if !dead && health < floor {
-                game.set_health(p.h, full);
-                p.health = game.health(p.h);
-            }
-            seen.floored = on_purpose || dead || limp;
-            p.down = (p.down - dt).max(0.0);
-            if p.down > 0.0 && p.rise.is_none() {
-                p.lying = if limp || low || cold { 0.0 } else { p.lying + dt };
-                // Told to lie there and does not.
-                if p.lying > 0.6 && p.drops < 4 {
-                    p.lying = 0.0;
-                    p.drops += 1;
-                    p.knocked = p.drops % 2 == 1;
-                    if p.knocked { game.knock_down(p.h, if me { 14_000 } else { 0 }) } else { game.drop_down(p.h, me) }
-                    down_again = Some(p.drops);
-                }
-            }
-            if p.stun > 0.0 {
-                p.stun -= dt;
-                p.reeled += dt;
-                if p.stun <= 0.0 {
-                    (p.reeled, p.firm) = (0.0, FIRM);
-                }
-            } else {
-                p.firm -= dt;
-            }
-            // Limp on the floor without having been put there: the game's own idea. Helped up, never left lying. Who only
-            // counts as unconscious but stands is woken above, and boxes on.
-            p.flat = if !on_purpose && !dead && limp && !me { p.flat + dt } else { 0.0 };
-            // The refusal has not helped, or somebody was only knocked over and stays there.
-            if p.flat > if cold { 1.4 } else { 3.0 } && !game.getting_up(p.h) {
-                p.flat = 0.0;
-                begin_rise(game, p, full);
-            }
-            let (blow, react) = game.melee(p.h);
-            p.blow = if blow { p.blow + dt } else { 0.0 };
-            // Shaken off, or their fight was cut off: back into it.
-            if p.cut && p.stun <= 0.0 && p.blow <= 0.0 && live && !me && !on_purpose && !limp {
-                p.cut = false;
-                again[side.i()] = true;
-            }
-            // No blow takes this long: the flag has been left behind.
-            let hangs = p.blow > 2.5;
-            p.ordered -= dt;
-            seen.fresh = std::mem::take(&mut p.fresh) && hangs;
-            seen.swing = blow && !hangs || hangs && p.ordered > 0.0 && !seen.floored;
-            seen.react = react;
-            seen.armed = me && armed;
-            if !seen.floored {
-                p.height = pos[2];
-            }
-            let (moved, busy) = (flat(pos, p.was) > 0.35, seen.swing || seen.floored || react || !live || p.stun > 0.0);
-            if moved || busy {
-                p.was = pos;
-                p.still = 0.0;
-            }
-            p.still += dt;
-            if let Some((way, t)) = p.sent {
-                let done = seen.swing || t > 0.9;
-                ways[way].1 += seen.swing as u32;
-                p.sent = (!done).then_some((way, t + dt));
-                if done && !seen.swing && !me {
-                    // Nothing came of it: back to boxing by themselves.
-                    again[side.i()] = true;
-                }
-            }
-            if live && !me && !seen.floored && (p.still > 4.0 || hangs && p.blow < 2.5 + dt * 1.5) {
-                stuck[side.i()] = true;
-                p.still = 0.0;
-            }
-            seen.in_ring = ring.inside(pos, 0.35);
         }
         if let [Some(a), Some(b)] = at {
             look.dist = flat(a, b);
@@ -1559,7 +1612,7 @@ impl Stage {
     fn people(&mut self, game: &mut Game, dt: f32) {
         let Some(ring) = self.ring else { return };
         let start = self.player.map_or(100, |p| p.health);
-        for slot in 0..2 {
+        for slot in 0..MEN {
             let Some(p) = self.fighters[slot].as_mut() else { continue };
             if p.rise.is_some() {
                 self.notes.extend(tend_rise(game, p, dt, TOUGH, ring, false));
@@ -1740,6 +1793,9 @@ impl Stage {
 
     /// Beside the two while they box, between them when one is down.
     fn referee_steps(&mut self, game: &mut Game, dt: f32, ring: Ring) {
+        if self.four {
+            return;
+        }
         self.no_blow_at_referee(game);
         self.referee_next -= dt;
         let Some(h) = self.referee else { return };
@@ -1819,6 +1875,10 @@ impl Stage {
     /// Slow, with the camera around whoever lies there.
     pub fn last_look(&mut self, game: &mut Game, side: Side) {
         let Some((ring, of)) = self.ring.zip(self.who(side).map(|p| p.h)) else { return };
+        self.look_closely(game, ring, of);
+    }
+
+    fn look_closely(&mut self, game: &mut Game, ring: Ring, of: Handle) {
         let Some(at) = game.position(of) else { return };
         self.end_shot(game);
         let angle = crate::logic::ring::angle(at[1] - ring.centre[1], at[0] - ring.centre[0]) + 2.4;
@@ -1894,7 +1954,7 @@ impl Stage {
         self.let_go(game);
         self.drop_jobs(|_| true);
         self.swing_gate(true);
-        for slot in 0..2 {
+        for slot in 0..MEN {
             self.send_out(game, slot);
         }
         (self.wild, self.panic) = (0.0, Some(0.0));
@@ -1954,7 +2014,7 @@ impl Stage {
     pub fn strike_down(&mut self, game: &mut Game) {
         self.drop_jobs(|_| true);
         self.let_go(game);
-        for slot in 0..2 {
+        for slot in 0..MEN {
             self.dismiss(game, slot);
         }
         for (p, _) in std::mem::take(&mut self.leaving) {
@@ -1964,7 +2024,7 @@ impl Stage {
         self.speakers.clear();
         (self.wild, self.lit, self.armed) = (0.0, false, false);
         self.films.clear();
-        self.panic = None;
+        (self.panic, self.four) = (None, false);
         for h in self.host.take().into_iter().chain(self.doctor.take()).chain(self.referee.take()).chain(self.crowd.drain(..)) {
             game.delete_ped(h);
             self.removed += 1;
@@ -1993,3 +2053,6 @@ impl Stage {
         )
     }
 }
+
+#[path = "stage_four.rs"]
+mod four;

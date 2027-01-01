@@ -82,6 +82,11 @@ struct World {
     limps: BTreeMap<u64, f32>,
     hands: BTreeMap<u64, u32>,
     given: i32,
+    /// What the player wears, the copies that were made of it, and whether the game lets itself be copied.
+    woman: bool,
+    clothes: BTreeMap<u32, u32>,
+    copies: BTreeMap<u32, (BTreeMap<u32, u32>, f32)>,
+    no_copy: bool,
     no_phone: bool,
     mission: bool,
     vehicle: bool,
@@ -147,7 +152,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -451,6 +456,28 @@ impl Backend for Fake {
             w.minute %= 60;
             return one(0);
         }
+        if is(&c::REQUEST_OUTFIT_COLLECTION) {
+            w.next += 1;
+            let id = w.next as u32;
+            w.copies.insert(id, (BTreeMap::new(), -99.0));
+            return one(id as u64);
+        }
+        if is(&c::RELEASE_OUTFIT_COLLECTION) {
+            match w.copies.remove(&(a[0] as u32)) {
+                None => w.bad("no such clothes".into()),
+                Some((_, used)) if w.clock - used < 2.0 => w.bad("the clothes went away while they were put on".into()),
+                _ => {}
+            }
+            return one(0);
+        }
+        if is(&c::FORCE_APPLY_OUTFIT_AND_OVERRIDES) {
+            if a[2] != ME || a[1] | a[4] | a[5] | a[6] != 0 { w.bad(format!("dressed {a:?}")); }
+            let now = w.clock;
+            let Some((all, used)) = w.copies.get_mut(&(a[0] as u32)) else { w.bad("dressed from nothing".into()); return one(0) };
+            *used = now;
+            w.clothes = all.clone();
+            return one(1);
+        }
         if is(&c::VISE_PHONE_NOTIFY) {
             let read = |p: u64| unsafe { std::ffi::CStr::from_ptr(p as *const std::ffi::c_char) }.to_str().expect("text").to_owned();
             let (from, title, text) = (read(a[1]), read(a[2]), read(a[3]));
@@ -586,6 +613,19 @@ impl Backend for Fake {
             w.wanted = a[2] as i32;
             w.given = w.given.max(w.wanted);
             one(0)
+        }
+        else if is(&c::IS_PED_MALE) { one(!w.woman as u64) }
+        else if is(&c::GET_ITEMSLOT_KIT_FOR_PED) { one(w.clothes.get(&(a[2] as u32)).copied().unwrap_or(0) as u64) }
+        else if is(&c::REMOVE_OUTFIT_KIT_FROM_PED) {
+            if id != ME || w.copies.values().all(|x| x.0.is_empty()) { w.bad("undressed without a copy".into()); }
+            w.clothes.retain(|_, k| *k != a[2] as u32);
+            one(0)
+        }
+        else if is(&c::COPY_APPEARANCE_OF_PED_TO_OUTFIT_COLLECTION) {
+            if w.no_copy { return one(0); }
+            let all = w.clothes.clone();
+            w.copies.insert(a[2] as u32, (all, -99.0));
+            one(1)
         }
         else if is(&c::SET_PED_BRAWLING_STYLE) { if id == ME { w.bad("the player's own hands".into()); } w.hands.insert(id, a[2] as u32); one(0) }
         else if is(&c::GET_PED_BRAWLING_STYLE) { one(w.hands.get(&id).copied().unwrap_or(0) as u64) }
@@ -731,7 +771,7 @@ impl Rig {
             w.step(DT);
             if self.show.fighting() && w.things.contains_key(&ME) {
                 let me = w.things[&ME].clone();
-                let foe = w.things.iter().filter(|(i, t)| **i != ME && matches!(t.task, Task::Fight(_))).map(|(_, t)| t.clone()).next();
+                let foe = w.things.iter().filter(|(i, t)| **i != ME && matches!(t.task, Task::Fight(_)) && t.limp <= 0.0).map(|(_, t)| t.clone()).min_by(|a, b| flat(a.at, me.at).total_cmp(&flat(b.at, me.at)));
                 if let Some(f) = foe.filter(|_| self.fights && self.show.with_player() && me.limp <= 0.0 && me.health > 0) {
                     let d = flat(me.at, f.at);
                     let h = heading(me.at, f.at);
@@ -2289,7 +2329,7 @@ fn a_full_card_can_be_left() {
     r.run(0.6);
     r.step(&[Press::Back]);
     r.run(0.6);
-    assert_eq!(r.show.hud.menu.as_ref().unwrap().items.len(), 7);
+    assert_eq!(r.show.hud.menu.as_ref().unwrap().items.len(), 8);
     r.take(3);
     r.run(0.2);
     assert_eq!(r.show.hud.menu.as_ref().unwrap().title, "Bet on a fight");
@@ -2452,7 +2492,7 @@ fn a_beating_hurts_until_the_doctor_or_sleep() {
     assert!(r.show.career.season.losses == 1 && r.show.career.fought);
     // The menu has a line for it as long as it hurts.
     let cash = r.w.borrow().cash;
-    r.take(6);
+    r.take(7);
     r.run(3.0);
     assert_eq!((r.w.borrow().cash, r.show.career.injury(&body)), (cash - 250, 0), "{}", r.show.log.join("\n"));
     assert!(r.w.borrow().limps.is_empty());
@@ -2683,4 +2723,132 @@ fn a_ground_of_their_own() {
     assert!(r.show.career.grounds.is_empty() && r.w.borrow().blips.len() == PLACES.len());
     r.w.borrow_mut().me().at[0] += 900.0;
     r.clean("ground gone");
+}
+
+/// Four in the cage, from Crane's menu to the money. One is left, the pot is paid once, and nobody is left behind.
+#[test]
+fn four_in_the_cage() {
+    let (mut won, mut lost) = (0, 0);
+    for seed in 0..10 {
+        let mut r = Rig::at(std::env::temp_dir().join(format!("cage2-{}-four{seed}", std::process::id())), seed);
+        r.pace = 0.9;
+        at_crane(&mut r, seed as usize % PLACES.len());
+        let cash = r.w.borrow().cash;
+        r.take(5);
+        r.run(0.6);
+        assert!(r.show.hud.menu.as_ref().is_some_and(|m| m.title == "Four in the cage"), "{:?}", r.show.hud.menu);
+        r.step(&[Press::Use]);
+        r.run(0.5);
+        assert_eq!(r.w.borrow().cash, cash - 100);
+        r.until("the fight", 120.0, |s| s.fighting());
+        r.run(1.0);
+        assert_eq!(r.show.boxers(), 3, "{}", r.show.log.join("\n"));
+        assert!(r.show.hud.four.len() == 4 && r.show.hud.fight.is_none() && r.show.hud.four[0].name == "You");
+        // Nobody of them looks like another.
+        let looks: Vec<u64> = r.w.borrow().things.values().filter(|t| matches!(t.task, Task::Fight(_))).map(|t| t.model).collect();
+        assert!(looks.iter().enumerate().all(|(k, l)| !looks[..k].contains(l)), "{looks:?}");
+        r.until("the end", 300.0, |s| !s.fighting());
+        let log = r.show.log.join("\n");
+        let mine = log.contains("four settled: Some(0)");
+        assert!(mine || log.contains("four settled: Some("), "{log}");
+        (won, lost) = (won + mine as u32, lost + !mine as u32);
+        r.run(6.0);
+        assert_eq!(r.w.borrow().cash, if mine { cash + 300 } else { cash - 100 }, "{log}");
+        assert_eq!((r.show.career.open_bet, r.show.career.fours, r.show.career.fours_won), (0, 1, mine as u32));
+        assert_eq!(r.show.career.wins + r.show.career.losses, 0, "it is not a step on the ladder");
+        r.run(25.0);
+        assert!(r.show.hud.four.is_empty());
+        // The next two come as always.
+        let host = PLACES[seed as usize % PLACES.len()].host.0;
+        r.w.borrow_mut().me().at = [host[0] + 1.5, host[1], host[2] + 1.0];
+        r.until("two strangers", 90.0, |s| s.boxers() == 2);
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.clean("four");
+    }
+    println!("four: {won} won, {lost} lost");
+    assert!(won > 0 && lost > 0, "{won} {lost}");
+}
+
+/// Whatever goes wrong with four of them, the stake is not lost for it and everything goes away.
+#[test]
+fn four_can_be_broken_off_anywhere() {
+    for (k, after) in [0.5, 4.0, 12.0, 20.0, 30.0].into_iter().enumerate() {
+        for how in 0..3 {
+            let mut r = Rig::new(&format!("fouroff{k}{how}"));
+            r.fights = false;
+            at_crane(&mut r, 1);
+            r.take(5);
+            r.run(0.6);
+            r.step(&[Press::Use]);
+            r.run(after);
+            let busy = !r.show.log.iter().any(|l| l.starts_with("four settled"));
+            match how {
+                0 => r.show.finish("test"),
+                1 => r.w.borrow_mut().mission = true,
+                _ => r.show.close(),
+            }
+            r.run(8.0);
+            r.w.borrow_mut().mission = false;
+            r.w.borrow_mut().me().at[0] += 900.0;
+            r.run(8.0);
+            if busy {
+                let owed = r.show.career.owed;
+                assert!(r.w.borrow().cash + owed >= 5000, "{k} {how}: {} and {owed} owed\n{}", r.w.borrow().cash, r.show.log.join("\n"));
+            }
+            if how < 2 {
+                r.clean("four off");
+            } else {
+                let w = r.w.borrow();
+                assert!(w.wrong.is_empty() && w.things.len() == 1, "{:?}", w.wrong);
+            }
+        }
+    }
+}
+
+/// The shirt goes only for the fight, comes back every time, and stays on whenever that is not certain.
+#[test]
+fn the_shirt_comes_back() {
+    let all: BTreeMap<u32, u32> = [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into();
+    for how in 0..7 {
+        let mut r = Rig::new(&format!("shirt{how}"));
+        r.set.shirt_off = how != 0;
+        r.w.borrow_mut().woman = how == 1;
+        r.w.borrow_mut().no_copy = how == 2;
+        at_crane(&mut r, 1);
+        r.take(0);
+        r.take(0);
+        r.until("the bout", 120.0, |s| s.fighting());
+        r.run(3.0);
+        let bare = r.w.borrow().clothes.len() == 1 && r.w.borrow().clothes.contains_key(&joaat("pants"));
+        assert_eq!(bare, how > 2, "{how}: {:?}", r.w.borrow().clothes);
+        match how {
+            3 => r.show.finish("test"),
+            4 => r.show.close(),
+            5 => r.w.borrow_mut().mission = true,
+            _ => r.until("the end", 400.0, |s| !s.fighting()),
+        }
+        r.run(8.0);
+        assert_eq!(r.w.borrow().clothes, all, "{how}\n{}", r.show.log.join("\n"));
+        assert!(how == 4 || r.w.borrow().copies.is_empty(), "{how}: a copy is left");
+        r.w.borrow_mut().mission = false;
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.run(8.0);
+        assert!(r.w.borrow().wrong.is_empty(), "{how}: {:?}", r.w.borrow().wrong);
+    }
+}
+
+/// Half the people, and a longer card.
+#[test]
+fn the_evening_can_be_made_to_measure() {
+    let mut r = Rig::new("measure");
+    (r.set.small_crowd, r.set.before) = (true, 3);
+    at_crane(&mut r, 0);
+    r.run(40.0);
+    let n = r.w.borrow().things.values().filter(|t| CROWD.contains(&t.model)).count();
+    assert!((8..=16).contains(&n), "{n} people");
+    r.take(4);
+    r.run(0.6);
+    assert!(r.show.hud.menu.as_ref().is_some_and(|m| m.title == "Fight 1 of 4"), "{:?}", r.show.hud.menu);
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("measure");
 }
