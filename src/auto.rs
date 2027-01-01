@@ -184,7 +184,8 @@ impl Show {
                 let off = (r.door - here + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 if off.abs() < 0.35 { gate } else { r.at(here + off.clamp(-0.6, 0.6), r.inner + 2.2) }
             }
-            (false, true) => r.at(r.door, r.inner - 0.8),
+            (false, true) if flat(at, r.at(r.door, r.inner - 0.9)) < 0.9 => gate,
+            (false, true) => r.at(r.door, r.inner - 0.9),
             (false, false) => return,
         };
         if !std::mem::replace(&mut a.walked, true) {
