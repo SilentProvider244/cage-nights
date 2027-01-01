@@ -127,7 +127,7 @@ impl Show {
                     self.limp_check = 0.0;
                 }
             } else if a.todo.is_empty() && !std::mem::replace(&mut a.said, true) {
-                self.test(format!("fertig, {}", self.commands()));
+                self.test(format!("FERTIG, {}", self.commands()));
             }
             self.auto = a;
             return;
@@ -764,12 +764,28 @@ impl Show {
             self.auto_compare(a, me, foe, far, dt);
             return;
         }
+        // One round is enough: what the two of them did, and the run is over. Nobody swings at all: no use to go on.
+        if what == "shirt" && a.cash.is_some() {
+            let n = self.bout.as_ref().map(|b| (b.c[0].landed, b.c[1].thrown, b.c[1].landed, b.c[1].ordered, b.c[1].refused, b.c[0].hp / b.c[0].max, b.c[1].hp / b.c[1].max));
+            let Some((landed, swings, hits, orders, refused, me_left, left)) = n else { return };
+            if a.fights > 30.0 && swings == 0 {
+                a.cash = None;
+                self.test("ABBRUCH der Gegner schlägt nicht".into());
+            } else if a.fights > 58.0 {
+                a.cash = None;
+                self.test(format!(
+                    "Zahlen: {:.0} s, Figur {landed} Treffer, {} Deckungen, Gegner {swings} Schläge, {hits} Treffer, {orders} Befehle, {refused} überhört, Leben Figur {:.0} %, Gegner {:.0} %",
+                    a.fights, self.covers, me_left * 100.0, left * 100.0
+                ));
+                self.test("FERTIG".into());
+            }
+        }
         // Every half minute the other one is put with the back to the fence and hit there: do they get away from it?
-        if matches!(what, "main" | "shirt") && a.fights > 35.0 && let Some(ring) = self.ring() {
-            let t = (a.fights - 35.0) % 30.0;
+        if matches!(what, "main" | "shirt") && a.fights > 12.0 && let Some(ring) = self.ring() {
+            let t = (a.fights - 12.0) % 30.0;
             let out = |p: V3| ring.inner - flat(p, ring.centre);
             if t < dt {
-                let k = ((a.fights - 35.0) / 30.0) as u32 as f32 * 1.3;
+                let k = ((a.fights - 12.0) / 30.0) as u32 as f32 * 1.3;
                 let (corner, front) = (ring.at(k, ring.inner - 0.45), ring.at(k, ring.inner - 1.45));
                 let z = self.game.position(foe).map_or(ring.centre[2], |p| p[2]);
                 self.game.place(foe, [corner[0], corner[1], z], crate::logic::ring::heading(corner, front));
