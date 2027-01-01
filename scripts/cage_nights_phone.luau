@@ -16,22 +16,49 @@ local seen = 0
 local told = false
 local no_calls = "No calls. Look for the fists on your map."
 
+local face: string? = nil
+local tries = 0
+
+local function enlist(subtitle: string): any
+    return Phone.contact({
+        id = "cage_nights_crane",
+        name = "Crane",
+        subtitle = subtitle,
+        avatar = face,
+        callable = true,
+        textable = true,
+        -- He does not talk on the phone, he writes.
+        on_call = function(c: any)
+            pcall(function() c:hangup() end)
+            c:send_text(no_calls, { delay_ms = 1500 })
+        end,
+    })
+end
+
 local function contact(subtitle: string): any
     if crane == nil then
-        crane = Phone.contact({
-            id = "cage_nights_crane",
-            name = "Crane",
-            subtitle = subtitle,
-            callable = true,
-            textable = true,
-            -- He does not talk on the phone, he writes.
-            on_call = function(c: any)
-                pcall(function() c:hangup() end)
-                c:send_text(no_calls, { delay_ms = 1500 })
-            end,
-        })
+        crane = enlist(subtitle)
     end
     return crane
+end
+
+-- His picture, asked for until it is there or the tries are up. Without it the phone shows somebody of its own.
+local function picture(subtitle: string)
+    local gui = (vise :: any).gameui
+    if face ~= nil or tries >= 20 or type(gui) ~= "table" or type(gui.picture_load) ~= "function" then
+        return
+    end
+    tries += 1
+    local ok, key, why = pcall(gui.picture_load, "cage_nights_images/crane.png", "cage_nights_crane")
+    if ok and type(key) == "string" then
+        face = key
+        vise.log(LOG .. "Crane's picture is there: " .. key)
+        if crane ~= nil then
+            crane = enlist(subtitle) or crane
+        end
+    elseif tries == 20 then
+        vise.log(LOG .. "no picture of Crane: " .. tostring(if ok then why else key))
+    end
 end
 
 -- { subtitle, no_calls, items = { { n, text, shown } } }: everything he wrote lately, the oldest first, again and again.
@@ -42,7 +69,9 @@ pcall(vise.events.on, "cage_nights:letters", function(d: any)
     if type(d.no_calls) == "string" and d.no_calls ~= "" then
         no_calls = d.no_calls
     end
-    local c = contact(if type(d.subtitle) == "string" then d.subtitle else "")
+    local subtitle = if type(d.subtitle) == "string" then d.subtitle else ""
+    picture(subtitle)
+    local c = contact(subtitle)
     if c == nil then
         return
     end

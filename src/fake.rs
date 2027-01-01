@@ -135,6 +135,9 @@ struct World {
     lamp: u32,
     /// Orders to throw no shadow, and to shine no more.
     shadowless: u32,
+    /// Two of the same firm are friends, and throw no punch at each other until they are told to hate.
+    friends: bool,
+    hates: u32,
     dimmed: u32,
     /// Fighters never swing by themselves or on order.
     pacifist: bool,
@@ -169,7 +172,7 @@ impl World {
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
             things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), traffic: BTreeMap::new(), last_car: 0, marked_car: 0, no_parking: false, tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
-            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, shadowless: 0, dimmed: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
+            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, shadowless: 0, friends: false, hates: 0, dimmed: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
     }
@@ -424,6 +427,14 @@ impl Backend for Fake {
         if is(&c::GET_MAX_WANTED_LEVEL) { return one(w.max_wanted as u64); }
         if is(&c::SET_MAX_WANTED_LEVEL) { w.max_wanted = a[0] as i32; return one(0); }
         if is(&c::DISABLE_CONTROL_ACTION) { if a[0] != 0 || a[2] != 0 { w.bad("control".into()); } w.no_punch |= a[1] == crate::game::joaat("INPUT_MELEE_ATTACK") as u64; return one(0); }
+        if is(&c::ADD_RELATIONSHIP_GROUP) {
+            let n = unsafe { std::ffi::CStr::from_ptr(a[0] as *const _) }.to_bytes().last().copied().unwrap_or(0) as u32;
+            unsafe { *(a[1] as *mut u32) = n };
+            return one(1);
+        }
+        if is(&c::SET_RELATIONSHIP_BETWEEN_GROUPS) { if a[0] != 5 || a[1] == 0 || a[2] == 0 { w.bad("groups".into()); } w.hates += 1; return one(0); }
+        if is(&c::IS_CONTROL_PRESSED) { return one(0); }
+        if is(&c::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH) { return one(7); }
         if is(&c::SUPPRESS_SHADOW) { if a[2] != 1 { w.bad("shadow".into()); } w.shadowless += 1; return one(0); }
         if is(&c::SET_LIGHTS_INTENSITY) { if fl(a[2]) != 0.0 { w.bad("lamp".into()); } w.dimmed += 1; return one(0); }
         if is(&c::DRAW_LIGHT_WITH_RANGE) { if a[2] != 255 { w.bad("light".into()); } if fl(a[5]) == 14.0 { w.lamp += 1; } return one(0); }
@@ -538,6 +549,8 @@ impl Backend for Fake {
             w.copies.insert(id, (BTreeMap::new(), -99.0));
             return one(id as u64);
         }
+        if is(&c::VISE_GET_OUTFIT_COLLECTION_ITEM) { return one(w.copies.get(&(a[0] as u32)).and_then(|x| x.0.values().nth(a[1] as usize)).copied().unwrap_or(0) as u64); }
+        if is(&c::GET_ITEM_CATEGORY) { return one(w.copies.values().flat_map(|x| x.0.iter()).find(|p| *p.1 == a[0] as u32).map_or(0, |p| *p.0) as u64); }
         if is(&c::RELEASE_OUTFIT_COLLECTION) {
             match w.copies.remove(&(a[0] as u32)) {
                 None => w.bad("no such clothes".into()),
@@ -630,7 +643,7 @@ impl Backend for Fake {
             let near = w.things.get(&foe).is_some_and(|f| flat(f.at, at) < 2.0);
             // As measured: told to box on, hardly anybody swings. With a certain blow they do.
             let asked = unsafe { read::<u32>(a[0], 0x24) };
-            if near && !w.pacifist && w.rng.chance(if asked == 0 { 0.1 } else { 0.85 }) {
+            if near && !(w.friends && w.hates == 0) && !w.pacifist && w.rng.chance(if asked == 0 { 0.1 } else { 0.85 }) {
                 let action = if asked == 0 { w.moves[0] } else { asked };
                 let t = w.things.get_mut(&id).unwrap();
                 if t.limp <= 0.0 { t.swing = Some((action, 0.8, false)); t.since = 0.0; }
@@ -700,7 +713,6 @@ impl Backend for Fake {
         else if is(&c::SET_VEHICLE_ON_GROUND) { one(1) }
         else if is(&c::IS_VEHICLE_ON_ALL_WHEELS) { one(!w.tipped as u64) }
         else if is(&c::IS_PED_MALE) { one(!w.woman as u64) }
-        else if is(&c::GET_ITEMSLOT_KIT_FOR_PED) { one(w.clothes.get(&(a[2] as u32)).copied().unwrap_or(0) as u64) }
         else if is(&c::REMOVE_OUTFIT_KIT_FROM_PED) {
             if id != ME || w.copies.values().all(|x| x.0.is_empty()) { w.bad("undressed without a copy".into()); }
             w.clothes.retain(|_, k| *k != a[2] as u32);

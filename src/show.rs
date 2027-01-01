@@ -2386,6 +2386,9 @@ impl Show {
     fn call_in(&mut self, slot: usize, who: usize) {
         let others: Vec<u64> = (0..MEN).filter(|k| *k != slot).map(|k| self.looks[k]).collect();
         let look = self.dress(who, &others);
+        // A man from the building site and a woman from the docks: the game takes them for friends.
+        #[cfg(feature = "auto")]
+        let look = if self.auto.firm { [0x939E_9A80_FE07_01D5, 0x3E23_F874_7345_2878, look, look][slot.min(3)] } else { look };
         self.looks[slot] = look;
         let f = &fighters()[who];
         self.career.dealt(&f.id, look, fighters().len());
@@ -2655,6 +2658,7 @@ impl Show {
             let tier = self.career.tier;
             let styles = who.map(|w| in_form(trained(w, tier, self.career.rival(&fighters()[w].id).lost_to_player), &self.career.form(&fighters()[w].id)));
             self.fray = Some(Fray::new(PLAYER_HP * self.career.fitness(&self.me()), styles, self.set.hurt.clamp(0.3, 2.0), seed));
+            self.stage.rivals(&mut self.game);
             self.log.push(format!("four seed {seed}, tier {tier}, {:?}", who.map(|w| fighters()[w].name.as_str())));
             (self.mode, self.mood, self.status, self.came_back_said) = (Mode::Four, Mood::default(), 0.0, false);
             self.fx(Fx::Bell, 0.9);
@@ -2778,6 +2782,9 @@ impl Show {
         let name = |s: Side| names[s.i()].clone();
         match e {
             Event::Bell(n) => {
+                if n == 1 {
+                    self.stage.rivals(&mut self.game);
+                }
                 self.fx(Fx::Bell, 0.9);
                 let rounds = self.bout.as_ref().map_or(3, |b| b.rules.rounds);
                 self.banner(tr!("Round {1}", n), "", 1.8);

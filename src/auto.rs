@@ -26,6 +26,14 @@ pub struct Auto {
     drawn: u32,
     /// For measuring: the cage stays away for now, when the last frame was, and how long each of them took.
     pub no_cage: bool,
+    /// The two strangers come from the same kind of firm.
+    pub firm: bool,
+    /// The camera in front of Crane.
+    cam: Option<u32>,
+    /// Moves that may be a block, the ones seen, and where the search is.
+    list: Vec<u32>,
+    seen: Vec<u32>,
+    look: usize,
     frame: Option<std::time::Instant>,
     frames: Vec<f32>,
     running: bool,
@@ -50,7 +58,7 @@ impl Default for Auto {
     fn default() -> Self {
         Self {
             todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, no_cage: matches!(PLAN, Some("bench" | "crowd")), frame: None, frames: Vec::new(), running: false, part: 0.0, near: 0.0, reacts: 0.0, starts: 0, far: false, turn: false, key: 0, hits: [0; 3],
-            walked: false, said: false, seen_at: None, spots: Vec::new(), best: None,
+            walked: false, firm: false, cam: None, list: Vec::new(), seen: Vec::new(), look: 0, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
 }
@@ -77,7 +85,7 @@ impl Show {
                 self.auto = a;
             }
         }
-        if matches!(PLAN, Some("compare" | "flinch" | "answer")) {
+        if matches!(PLAN, Some("compare" | "flinch" | "answer" | "firm block")) {
             // Has to last.
             set.hurt = 0.3;
         }
@@ -137,6 +145,47 @@ impl Show {
         a.t += dt;
         a.button -= dt;
         let busy = !matches!(self.mode, Mode::Open | Mode::Idle) && !self.side;
+        if what == "firm" {
+            a.firm = true;
+            self.side_wait = self.side_wait.min(1.0);
+            // His face for the phone: with him, and the same place without him, to cut him out.
+            if let Some(h) = self.stage.crane_himself() && a.t < 14.0 {
+                let at = self.game.position(h).unwrap_or_default();
+                let way = self.game.heading(h);
+                let head = [at[0], at[1], at[2] + 0.66];
+                let from = [at[0] - way.sin() * 0.95, at[1] + way.cos() * 0.95, at[2] + 0.70];
+                match a.cam {
+                    None if a.t > 1.0 => {
+                        a.cam = self.game.camera(from, head, 30.0);
+                        self.test(format!("Porträt: Kamera {:?}", a.cam));
+                    }
+                    Some(id) if a.t > 13.0 => {
+                        self.game.end_camera(id);
+                        self.game.unhide(h);
+                        (a.cam, a.t) = (None, 14.0);
+                    }
+                    Some(_) if a.t > 7.0 => self.game.hide(h),
+                    _ => {}
+                }
+                if a.cam.is_some() {
+                    self.game.shine([from[0], from[1], from[2] + 0.4], 4.0, 6.0);
+                }
+            }
+            // Three kinds of light while the player stands outside.
+            let light = [None, Some([3.6, 22.0, 400.0, 11.0, 600.0]), Some([3.6, 24.0, 600.0, 10.0, 400.0])][((a.t - 14.0) / 7.0).clamp(0.0, 2.0) as usize];
+            if self.stage.try_light != light {
+                self.stage.try_light = light;
+                self.test(format!("Licht {light:?}"));
+            }
+            let swings = self.bout.as_ref().filter(|b| self.side && b.age > 12.0).map(|b| [b.c[0].thrown, b.c[1].thrown]);
+            if swings.is_some() || a.t > 60.0 {
+                self.test(format!("Gleiche Firma nach 12 s: Schläge {swings:?}"));
+                self.finish("measured");
+                (a.firm, a.now, self.side_wait, self.stage.try_light) = (false, None, 99.0, None);
+            }
+            self.auto = a;
+            return;
+        }
         if what == "fists" {
             if self.auto_fists(&mut a, me, dt) {
                 a.now = None;
@@ -409,6 +458,105 @@ impl Show {
             if a.key == WAYS.len() {
                 self.test("FERTIG".into());
             }
+        }
+    }
+
+    /// The player holds the block for half a minute, then hits for a while: which moves does the game use? After that the
+    /// other one is told to do each of them, and a round of hammering at the end gives the numbers.
+    fn auto_block(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
+        const SEARCH: f32 = 50.0;
+        const EACH: f32 = 3.0;
+        if a.list.is_empty() {
+            let path = option_env!("CAGE_LIST").unwrap_or("");
+            a.list = std::fs::read(path).unwrap_or_default().chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            if a.list.is_empty() {
+                a.list = vec![1];
+            }
+            self.test(format!("Blocken: {} Bewegungen zur Auswahl", a.list.len()));
+        }
+        a.part += dt;
+        let heal = |b: &mut crate::logic::bout::Bout| {
+            b.c[0].hp = b.c[0].max;
+            b.c[1].hp = b.c[1].max;
+        };
+        if a.part < SEARCH {
+            self.bout.as_mut().map(heal);
+            let blocks = a.part < SEARCH * 0.6;
+            if blocks {
+                self.game.press("INPUT_MELEE_BLOCK");
+            } else if a.punch <= 0.0 {
+                a.punch = 0.7;
+            } else if a.punch > 0.5 {
+                self.game.press("INPUT_MELEE_ATTACK_LIGHT");
+            }
+            if far > 1.6 && a.step <= 0.0 && !blocks && let Some(to) = self.game.position(foe) {
+                a.step = 0.6;
+                self.game.walk(me, to, 2.0, 900);
+            }
+            // So many a frame, for both of them.
+            for _ in 0..160 {
+                let move_ = a.list[a.look % a.list.len()];
+                a.look += 1;
+                for (who, h) in [("Figur", me), ("Gegner", foe)] {
+                    if !a.seen.contains(&move_) && self.game.performs(h, move_) {
+                        a.seen.push(move_);
+                        let (blow, react) = self.game.melee(h);
+                        self.test(format!("Bewegung {move_:08X}: {who} bei {:.1} s, Blocktaste {blocks}, Schlag {blow}, Abwehr {react}", a.part));
+                    }
+                }
+            }
+            return;
+        }
+        let n = a.seen.len().min(10);
+        let k = ((a.part - SEARCH) / EACH) as usize;
+        let t = (a.part - SEARCH) % EACH;
+        if k < n {
+            self.bout.as_mut().map(heal);
+            self.stage.mute = true;
+            let move_ = a.seen[k];
+            let passed = |x: f32| t >= x && t - dt < x;
+            if passed(0.1) {
+                self.game.stop_tasks(foe);
+                (a.near, a.reacts) = (0.0, 0.0);
+            }
+            if passed(0.2) {
+                self.game.into_melee(foe, me, move_);
+            }
+            if passed(0.9) {
+                self.game.nick(foe, me, 10);
+            }
+            if self.game.performs(foe, move_) {
+                a.near += dt;
+                a.reacts += if t > 0.95 { dt } else { 0.0 };
+            }
+            if t + dt >= EACH {
+                self.test(format!("Gegner soll {move_:08X}: {:.2} s gesehen, davon {:.2} s nach einem Treffer, Abstand {far:.1}", a.near, a.reacts));
+            }
+            return;
+        }
+        // The round of hammering.
+        self.stage.mute = false;
+        let since = a.part - SEARCH - n as f32 * EACH;
+        if since - dt <= 0.0 {
+            self.test("Dauerschläge beginnen".into());
+            a.hits = [0; 3];
+        }
+        let Some(b) = self.bout.as_ref() else { return };
+        if since > 45.0 || b.over().is_some() {
+            self.test(format!("Zahlen nach {since:.0} s: Figur {} Treffer, Gegner {} Schläge, {} Treffer, {} Befehle, {} überhört, Leben {:.0} / {:.0}", b.c[0].landed, b.c[1].thrown, b.c[1].landed, b.c[1].ordered, b.c[1].refused, b.c[0].hp, b.c[1].hp));
+            self.test("FERTIG".into());
+            a.part = f32::MIN;
+            return;
+        }
+        if far > 1.6 {
+            if a.step <= 0.0 && let Some(to) = self.game.position(foe) {
+                a.step = 0.6;
+                self.game.walk(me, to, 2.0, 900);
+            }
+        } else if a.punch <= 0.0 && !b.fists_rest() {
+            a.punch = 0.65;
+            self.game.press("INPUT_MELEE_ATTACK_LIGHT");
+            self.game.nick(foe, me, 10);
         }
     }
 
@@ -754,6 +902,10 @@ impl Show {
         }
         if what == "flinch" {
             self.auto_flinch(a, me, foe, far, dt);
+            return;
+        }
+        if what == "block" {
+            self.auto_block(a, me, foe, far, dt);
             return;
         }
         if what == "answer" {

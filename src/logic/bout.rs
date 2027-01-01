@@ -11,12 +11,13 @@ pub const REACH: f32 = 1.9;
 pub const ORDER_RANGE: f32 = 1.7;
 const GROUP: f32 = 0.25;
 const STUCK_SWING: f32 = 2.2;
-/// Closer together than this without a swing for so long: they hang on to each other.
-const CLINCH: (f32, f32) = (0.8, 4.0);
+/// Closer together than this, no swing for so long and no blow taken for so long: they hang on to each other. Somebody who
+/// only takes a breath between two punches is not parted from anybody.
+const CLINCH: (f32, f32, f32) = (0.8, 4.0, 2.8);
 /// An order nobody followed after this long is given again.
 const UNHEARD: f32 = 0.9;
 /// Out of a flinch the game follows at once or not at all.
-const UNHEARD_PRESSED: f32 = 0.4;
+const UNHEARD_PRESSED: f32 = 0.6;
 /// Whoever took so many blows without a swing of their own hits back through the next ones.
 const ENOUGH: u32 = 3;
 /// Blows closer together than this are a flurry (seconds), and from the fourth on there is less behind them.
@@ -24,13 +25,16 @@ const FLURRY: f32 = 1.1;
 /// A flinch of the game is over after so long, and before that no order is followed.
 const COVER: f32 = 0.7;
 /// The button does nothing until the answer has come, and never longer than this: more than that feels broken.
-const COVER_MOST: f32 = 1.5;
-const UNHEARD_COVERED: f32 = 0.25;
+const COVER_MOST: f32 = 1.7;
+/// A blow begins 0.14 to 0.27 s after its order. Told again before that, it never comes.
+const UNHEARD_COVERED: f32 = 0.5;
 /// Closer together than this: the button is never let go. Measured at 0.73.
 const STORM: f32 = 0.85;
 const HASTY: f32 = 0.55;
 /// From the third of those on hardly anything is behind them.
 const MASHED: f32 = 0.35;
+/// So many of those are caught with the arms, and more by those who are good at it.
+const BLOCKS: f32 = 0.35;
 /// A blow into the middle of it hurts more.
 const RUNS_INTO: f32 = 1.35;
 /// Whoever hammered away stands wide open to the answer out of the cover.
@@ -106,6 +110,8 @@ pub struct Seen {
     pub swing: bool,
     /// Performs a melee action that answers one (flinch, block, dodge).
     pub react: bool,
+    /// The player holds the button that blocks.
+    pub blocks: bool,
     /// Lies or falls.
     pub floored: bool,
     /// The game calls this fighter knocked out or dead.
@@ -638,7 +644,9 @@ impl Bout {
             if c.tired {
                 p *= 0.85;
             }
-            if !reach || (c.misses < 3 && !self.rng.chance(p)) {
+            // Whoever is hammered and answers out of the cover finds the other one wide open.
+            let open = c.turn.is_some() && look.dist <= REACH + 0.3;
+            if !open && (!reach || (c.misses < 3 && !self.rng.chance(p))) {
                 if reach {
                     self.c[s.i()].misses += 1;
                 }
@@ -664,6 +672,9 @@ impl Bout {
         }
         // A block or dodge shows as a reaction that began after the swing did, before anything landed.
         let answer = foe.react && self.c[s.other().i()].react_for <= swing.t + 0.1;
+        // The player blocks with a button. Without it, a flinch of somebody who hammers away is no block.
+        let hammers = self.c[s.i()].turn.is_some() || self.c[s.i()].since_hit < STORM;
+        let answer = if self.c[s.other().i()].style.is_none() { foe.blocks || answer && !hammers } else { answer };
         let blocked = answer && !by_game || self.c[s.other().i()].guard > 0.0;
         if blocked {
             took *= 0.3;
@@ -711,12 +722,17 @@ impl Bout {
         }
         let g = *g;
         v.group = None;
-        let guard = v.guard > 0.0;
+        let mut guard = v.guard > 0.0;
         let tired = v.tired;
         let hasty = v.since_hit < FLURRY && v.in_flurry >= 3;
         let mashed = v.since_hit < STORM && v.storm >= 2;
         v.in_flurry = if v.since_hit < FLURRY { v.in_flurry + 1 } else { 1 };
         v.storm = if v.since_hit < STORM { v.storm + 1 } else { 1 };
+        let caught = v.style.map_or(0.0, |s| (BLOCKS + s.guard * 0.5).min(0.75));
+        let quick = v.since_hit < FLURRY && v.in_flurry >= 1;
+        if quick && !guard && !g.cold && self.rng.chance(caught) {
+            guard = true;
+        }
         let (weight, mut took) = match g.sum {
             _ if g.cold => (Weight::Heavy, 11.0),
             ..=14 => (Weight::Light, 4.5),
@@ -729,7 +745,8 @@ impl Bout {
         if tired {
             took *= 1.25;
         }
-        if mashed {
+        if guard {
+        } else if mashed {
             took *= MASHED;
         } else if hasty {
             took *= HASTY;
@@ -922,7 +939,7 @@ impl Bout {
             // Every order breaks off what they were about to do by themselves.
             c.next = if c.turn.is_some() { 0.0 } else if pressed { 0.1 } else { 1.5 };
         }
-        if c.dry >= 2 && look.dist < CLINCH.0 && c.since_swing > CLINCH.1 && c.since_hit > 1.0 && c.turn.is_none() {
+        if c.dry >= 2 && look.dist < CLINCH.0 && c.since_swing > CLINCH.1 && c.since_hit > CLINCH.2 && c.turn.is_none() {
             (c.dry, c.waiting, c.next, c.since_swing, c.since_task) = (0, None, 1.0, 0.0, 0.0);
             out.push(Event::Apart(s));
             return;

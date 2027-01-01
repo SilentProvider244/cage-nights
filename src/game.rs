@@ -134,6 +134,8 @@ const PUNCH_BUTTONS: [&str; 11] = [
     "INPUT_MELEE_ATTACK", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY", "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_ATTACK", "INPUT_ATTACK2",
     "INPUT_MELEE_GRAPPLE", "INPUT_MELEE_GRAPPLE_ATTACK", "INPUT_MELEE_GRAPPLE_ATTACK_LIGHT", "INPUT_MELEE_GRAPPLE_ATTACK_HEAVY", "INPUT_MELEE_COUNTER",
 ];
+/// How two groups feel about each other, at its worst.
+const HATES: u64 = 5;
 /// The sign on the map for a car the player owns.
 const BLIP_PERSONAL: u32 = 0xD528_7ECC;
 /// Empty hands, should the game not say itself.
@@ -720,6 +722,42 @@ impl Game {
         }
     }
 
+    /// Everybody in the cage is on a side of their own, and no side likes another. Two who work for the same kind of firm
+    /// are friends to the game: in four bouts of the real game such a pair stood there and threw no punch.
+    pub fn rivals(&mut self, all: &[Handle]) {
+        const SIDES: [&std::ffi::CStr; 4] = [c"cage_nights_1", c"cage_nights_2", c"cage_nights_3", c"cage_nights_4"];
+        let mut groups = Vec::new();
+        for name in SIDES.iter().take(all.len()) {
+            let mut b = Out::new();
+            let p = b.ptr();
+            self.call(&c::ADD_RELATIONSHIP_GROUP, &[name.as_ptr() as u64, p]);
+            groups.push(b.u64(0) as u32 as u64);
+        }
+        if groups.contains(&0) {
+            return;
+        }
+        for a in &groups {
+            for b in groups.iter().filter(|b| *b != a) {
+                self.call(&c::SET_RELATIONSHIP_BETWEEN_GROUPS, &[HATES, *a, *b]);
+            }
+        }
+        for (h, g) in all.iter().zip(&groups) {
+            self.call(&c::SET_PED_RELATIONSHIP_GROUP_HASH, &[h.0[0], h.0[1], *g]);
+        }
+    }
+
+    /// Back among their own.
+    pub fn among_friends(&mut self, h: Handle) {
+        if let Some(own) = self.call(&c::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, &h.0).map(|r| r[0] as u32).filter(|g| *g != 0) {
+            self.call(&c::SET_PED_RELATIONSHIP_GROUP_HASH, &[h.0[0], h.0[1], own as u64]);
+        }
+    }
+
+    /// Whether the player holds the button that blocks.
+    pub fn holds_block(&mut self) -> bool {
+        self.yes(&c::IS_CONTROL_PRESSED, &[0, joaat("INPUT_MELEE_BLOCK") as u64])
+    }
+
     pub fn solid(&mut self, h: Handle) {
         self.call(&c::SET_ENTITY_COLLISION, &[h.0[0], h.0[1], 1, 1, 1]);
     }
@@ -978,9 +1016,15 @@ impl Game {
         self.yes(&c::IS_PED_MALE, &h.0)
     }
 
-    /// What somebody wears in a slot, by the game's name for it.
-    pub fn worn(&mut self, h: Handle, slot: &str) -> Option<u32> {
-        self.call(&c::GET_ITEMSLOT_KIT_FOR_PED, &[h.0[0], h.0[1], joaat(slot) as u64]).map(|r| r[0] as u32).filter(|k| *k != 0)
+    /// Everything in a copy of somebody's clothes: the piece, and the kind of thing it is.
+    pub fn pieces(&mut self, copy: u32) -> Vec<(u32, u32)> {
+        let mut all = Vec::new();
+        for n in 0..64 {
+            let Some(piece) = self.call(&c::VISE_GET_OUTFIT_COLLECTION_ITEM, &[copy as u64, n]).map(|r| r[0] as u32).filter(|p| *p != 0) else { break };
+            let kind = self.call(&c::GET_ITEM_CATEGORY, &[piece as u64]).map_or(0, |r| r[0] as u32);
+            all.push((piece, kind));
+        }
+        all
     }
 
     pub fn strip(&mut self, h: Handle, kit: u32) {
@@ -1121,6 +1165,11 @@ impl Game {
     /// How strong the lights of a thing of ours shine.
     pub fn intensity(&mut self, h: Handle, how: f32) {
         self.call(&c::SET_LIGHTS_INTENSITY, &[h.0[0], h.0[1], f(how)]);
+    }
+
+    #[cfg(feature = "auto")]
+    pub fn unhide(&mut self, h: Handle) {
+        self.call(&c::SET_ENTITY_VISIBLE, &[h.0[0], h.0[1], 1]);
     }
 
     #[cfg(feature = "auto")]

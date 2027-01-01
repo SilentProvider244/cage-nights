@@ -700,6 +700,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
     seen.fresh = std::mem::take(&mut p.fresh) && hangs;
     seen.swing = blow && !hangs || hangs && p.ordered > 0.0 && !seen.floored;
     seen.react = react;
+    seen.blocks = me && game.holds_block();
     seen.armed = me && armed;
     if !seen.floored {
         p.height = pos[2];
@@ -1096,6 +1097,7 @@ impl Stage {
         let inside = game.position(p.h).is_some_and(|at| ring.inside(at, 0.2));
         p.path = [ring.at(ring.door, ring.inner - 1.1), ring.at(ring.door, POST + 1.1), ring.at(ring.door, POST + 11.0)];
         (p.leg, p.rest, p.still) = (if inside { 0 } else { 2 }, 0.0, 0.0);
+        game.among_friends(p.h);
         self.leaving.push((p, 0.0));
         self.swing_gate(true);
     }
@@ -1398,6 +1400,12 @@ impl Stage {
     }
 
     /// Where Crane is right now.
+    /// For his picture in the phone.
+    #[cfg(feature = "auto")]
+    pub fn crane_himself(&self) -> Option<Handle> {
+        self.host
+    }
+
     pub fn crane(&self, game: &mut Game) -> Option<V3> {
         self.host.and_then(|h| game.position(h))
     }
@@ -1535,6 +1543,15 @@ impl Stage {
             }
         }
         look
+    }
+
+    /// At the bell: those who are told what to do are no friends of each other.
+    pub fn rivals(&mut self, game: &mut Game) {
+        let mine = self.you.map(|p| p.h);
+        let all: Vec<Handle> = self.fighters.iter().flatten().map(|p| p.h).filter(|h| Some(*h) != mine).collect();
+        if all.len() > 1 {
+            game.rivals(&all);
+        }
     }
 
     /// Both only stand there and hear no order: everything they are up to is thrown away, and they begin again in the middle.
