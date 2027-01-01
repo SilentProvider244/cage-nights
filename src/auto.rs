@@ -321,6 +321,7 @@ impl Show {
     fn auto_fight(&mut self, a: &mut Auto, me: Handle, what: &str, dt: f32, input: &mut Input) {
         if a.fights == 0.0 {
             a.punch = 1.0;
+            (a.key, a.hits) = (0, [0; 3]);
             self.test(format!("Kampf läuft, {} Gegner im Käfig", (0..MEN).filter(|s| self.stage.body(*s).is_some()).count()));
         }
         a.fights += dt;
