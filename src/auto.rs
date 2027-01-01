@@ -24,13 +24,17 @@ pub struct Auto {
     helped: u32,
     walked: bool,
     said: bool,
+    /// Where level ground was looked for last, what is still to be tried there, and the best so far.
+    seen_at: Option<V3>,
+    spots: Vec<V3>,
+    best: Option<(f32, V3)>,
 }
 
 impl Default for Auto {
     fn default() -> Self {
         Self {
             todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0,
-            walked: false, said: false,
+            walked: false, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
 }
@@ -46,6 +50,12 @@ impl Show {
             return;
         }
         let mut a = std::mem::take(&mut self.auto);
+        if PLAN == Some("scout") {
+            set.any_hour = true;
+            self.scout(&mut a, me, dt);
+            self.auto = a;
+            return;
+        }
         if a.now.is_none() && matches!(self.mode, Mode::Menu(_)) {
             a.button -= dt;
             if a.button <= 0.0 {
@@ -139,6 +149,57 @@ impl Show {
             if off.abs() < 0.4 { goal } else { r.at(angle(at) + off.clamp(-0.6, 0.6), r.inner + 2.4) }
         };
         self.game.walk(me, [to[0], to[1], to[2] + 1.0], 1.6, 3000);
+    }
+
+    /// Wherever the player is put: looks for the most level ground around, puts a cage there, and writes it down.
+    fn scout(&mut self, a: &mut Auto, me: Handle, dt: f32) {
+        let Some(at) = self.game.position(me) else { return };
+        if a.seen_at.is_none_or(|p| flat(p, at) > 150.0) {
+            a.seen_at = Some(at);
+            a.step = 5.0;
+            (a.spots, a.best) = (Vec::new(), None);
+            for x in -12..=12 {
+                for y in -12..=12 {
+                    let p = [at[0] + x as f32 * 4.0, at[1] + y as f32 * 4.0, at[2]];
+                    if flat(p, at) > 10.0 {
+                        a.spots.push(p);
+                    }
+                }
+            }
+            // The near ones first.
+            a.spots.sort_by(|p, q| flat(*q, at).total_cmp(&flat(*p, at)));
+            self.test(format!("Messung bei {:.1} {:.1} {:.1}, drinnen {}", at[0], at[1], at[2], self.game.indoors(me)));
+            return;
+        }
+        a.step -= dt;
+        if a.step > 0.0 || a.spots.is_empty() {
+            return;
+        }
+        for _ in 0..4 {
+            let Some(p) = a.spots.pop() else { break };
+            let Some(z) = self.level([p[0], p[1], p[2]]) else { continue };
+            let c = [p[0], p[1], z];
+            let ring = Ring { centre: c, inner: 8.0, door: 0.0 };
+            // How level it is as far out as people stand.
+            let rim: Vec<_> = (0..12).map(|k| ring.at(k as f32 * 0.5236, 8.0)).map(|q| self.game.ground([q[0], q[1], z + 1.5])).collect();
+            let good = rim.iter().flatten().filter(|h| (**h - z).abs() < 0.5).count();
+            let road = self.game.on_road(c);
+            let worth = good as f32 - if road { 6.0 } else { 0.0 } - flat(c, at) * 0.05;
+            if a.best.is_none_or(|b| worth > b.0) {
+                a.best = Some((worth, c));
+                let free: Vec<u32> = rim.iter().enumerate().filter(|(_, h)| h.is_some_and(|h| (h - z).abs() < 0.5)).map(|(k, _)| k as u32 * 30).collect();
+                self.test(format!("Boden {:.2} {:.2} {:.2}: Rand frei {good}/12 {free:?}, Strasse {road}", c[0], c[1], c[2]));
+            }
+        }
+        if a.spots.is_empty() {
+            match a.best {
+                Some((w, c)) if w > 2.0 => {
+                    self.test(format!("OK Platz {:.2} {:.2} {:.2}, Wert {w:.1}: der Kaefig kommt", c[0], c[1], c[2]));
+                    self.ready = Some(c);
+                }
+                b => self.test(format!("kein Platz hier, bester {b:?}")),
+            }
+        }
     }
 
     fn auto_button(&mut self, what: &str) -> Option<Press> {
