@@ -24,6 +24,10 @@ pub struct Auto {
     helped: u32,
     dry: f32,
     drawn: u32,
+    part: f32,
+    near: f32,
+    far: bool,
+    turn: bool,
     /// Which button hits, and whether the game showed a blow for it.
     key: usize,
     hits: [u32; 3],
@@ -38,7 +42,7 @@ pub struct Auto {
 impl Default for Auto {
     fn default() -> Self {
         Self {
-            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, key: 0, hits: [0; 3],
+            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, part: 0.0, near: 0.0, far: false, turn: false, key: 0, hits: [0; 3],
             walked: false, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
@@ -55,6 +59,10 @@ impl Show {
             return;
         }
         (set.cars, set.camera) = (true, true);
+        if PLAN == Some("compare") {
+            // Has to last.
+            set.hurt = 0.3;
+        }
         let mut a = std::mem::take(&mut self.auto);
         if PLAN == Some("scout") {
             set.any_hour = true;
@@ -324,6 +332,61 @@ impl Show {
         false
     }
 
+    /// In one and the same fight: thirty seconds without a gun, then one is drawn, the mod puts it away, and it is counted
+    /// again, and so on. Only the time within reach counts.
+    fn auto_compare(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
+        let armed = self.game.armed(me);
+        // The seconds of this part, how long within reach, how long with a gun.
+        a.part += dt;
+        let after = a.key % 2 == 1;
+        if after && a.part < 5.0 {
+            // The order to fight draws the best gun.
+            if a.drawn == 0 && a.part - dt < 0.1 {
+                self.game.combat(me, foe);
+            }
+            a.drawn |= armed as u32;
+            if a.part > 3.0 && a.part - dt <= 3.0 {
+                self.game.stop_tasks(me);
+            }
+            return;
+        }
+        let blow = self.game.melee(me).0;
+        a.hits[0] += (blow && !a.walked) as u32;
+        a.walked = blow;
+        let landed = self.bout.as_ref().map_or(0, |b| b.c[0].landed);
+        if a.hits[2] == 0 {
+            (a.hits[1], a.hits[2]) = (landed, 1);
+        }
+        if far > 1.7 {
+            if a.step <= 0.0 && let Some(to) = self.game.position(foe) {
+                a.step = 0.6;
+                a.far = true;
+                self.game.walk(me, to, 2.0, 1500);
+            }
+        } else {
+            a.near += dt;
+            if std::mem::take(&mut a.far) {
+                self.game.stop_tasks(me);
+            }
+            if a.punch <= 0.0 {
+                a.punch = 0.75;
+                a.turn = !a.turn;
+            }
+            if a.punch > 0.6 && !armed {
+                self.game.press(if a.turn { "INPUT_MELEE_ATTACK_LIGHT" } else { "INPUT_ATTACK" });
+            }
+        }
+        if a.part > if after { 35.0 } else { 30.0 } {
+            let sel = self.game.selected(me);
+            self.test(format!(
+                "Vergleich {}: {} Schläge, {} Treffer in {:.0} s in Reichweite, war bewaffnet {}, jetzt bewaffnet {armed}, gewählt {sel:08X}",
+                if after { "nach dem Wegstecken" } else if a.key == 0 { "ohne Waffe" } else { "danach ohne neue Waffe" }, a.hits[0], landed - a.hits[1].min(landed), a.near, a.drawn == 1
+            ));
+            (a.part, a.near, a.hits, a.drawn, a.walked) = (0.0, 0.0, [0; 3], 0, false);
+            a.key += 1;
+        }
+    }
+
     fn auto_button(&mut self, what: &str) -> Option<Press> {
         if let Mode::Menu(page) = self.mode.clone() {
             self.pick = match page {
@@ -418,6 +481,10 @@ impl Show {
         if (a.fights / 5.0) as u32 != ((a.fights - dt) / 5.0) as u32 {
             let armed = self.game.armed(me);
             self.test(format!("Abstand {far:.1} m, bewaffnet {armed}, hingeschickt {}, Schläge je Taste {:?}", self.stage.went_in, a.hits));
+        }
+        if what == "compare" {
+            self.auto_compare(a, me, foe, far, dt);
+            return;
         }
         // Only stands there at first: the other one has to come.
         if what == "main" && a.fights < 20.0 {
