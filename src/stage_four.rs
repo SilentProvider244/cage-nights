@@ -103,6 +103,11 @@ impl Stage {
             } else if again[i] {
                 game.go_for_it(h);
                 game.combat(h, foe);
+            } else if self.live && let Some((me, to)) = look.at[i].zip(foes[i].and_then(|j| look.at[j])) {
+                let seen = look.f[i];
+                if let Some(p) = self.one_of_four(i) && close_in(game, p, &seen, foe, me, to, 1.3, dt) {
+                    self.went_in += 1;
+                }
             }
         }
         look

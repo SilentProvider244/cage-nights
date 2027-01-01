@@ -22,6 +22,7 @@ pub struct Auto {
     felt: u32,
     fights: f32,
     helped: u32,
+    dry: f32,
     walked: bool,
     said: bool,
     /// Where level ground was looked for last, what is still to be tried there, and the best so far.
@@ -33,7 +34,7 @@ pub struct Auto {
 impl Default for Auto {
     fn default() -> Self {
         Self {
-            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0,
+            todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0,
             walked: false, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
@@ -70,6 +71,10 @@ impl Show {
             a.now = if self.mode == Mode::Open || self.side { a.todo.pop() } else { None };
             if let Some(what) = a.now {
                 (a.t, a.begun, a.felt, a.fights, a.helped, a.walked) = (0.0, false, 0, 0.0, 0, false);
+                // The save of the test may be broke, and the entry has to be paid.
+                if self.game.cash().is_some_and(|c| c < 5000) {
+                    self.game.move_cash(5000);
+                }
                 a.cash = self.game.cash();
                 self.test(format!("Schritt {what}, {:?} in der Tasche, {:?}", a.cash, self.stage.count()));
                 if what == "doctor" {
@@ -301,23 +306,41 @@ impl Show {
         if down {
             return;
         }
+        if (a.fights / 5.0) as u32 != ((a.fights - dt) / 5.0) as u32 {
+            let armed = self.game.armed(me);
+            self.test(format!("Abstand {far:.1} m, bewaffnet {armed}, hingeschickt {}", self.stage.went_in));
+        }
+        // Only stands there at first: the other one has to come.
+        if what == "main" && a.fights < 20.0 {
+            return;
+        }
+        // No order to fight: the game draws the best gun for that.
+        if far > 1.7 {
+            if a.step <= 0.0 && let Some(to) = self.game.position(foe) {
+                a.step = 0.6;
+                self.game.walk(me, to, 2.0, 1500);
+            }
+            return;
+        }
         if a.step <= 0.0 {
             a.step = 3.0;
-            self.game.combat(me, foe);
+            self.game.into_melee(me, foe, 0);
         }
-        if a.punch > 0.0 || far > 1.7 {
+        if a.punch > 0.0 {
             return;
         }
         a.punch = 0.85;
         let before = self.bout.as_ref().map(|b| b.c[0].landed).or(self.fray.as_ref().map(|f| f.m[0].landed)).unwrap_or(0);
         let moves = if self.career.player_moves.is_empty() { self.career.moves.clone() } else { self.career.player_moves.clone() };
         let taken = !moves.is_empty() && self.game.strike(me, moves[self.rng.below(moves.len())]);
+        // Close by for a while, and nothing has landed.
+        a.dry = if before > a.felt { 0.0 } else { a.dry + 0.85 };
         a.felt = before;
         // The body of the player may not take orders. Then the blow is given to the other one, and it is said so.
-        if !taken && a.fights > 10.0 && before <= a.helped {
+        if a.dry > 4.0 || a.helped > 0 {
             a.helped += 1;
             if a.helped == 1 {
-                self.test("die Spielfigur nimmt keinen Schlagbefehl an: der Schaden wird direkt gegeben".into());
+                self.test(format!("eigene Treffer kommen nicht an (Schlagbefehl angenommen: {taken}): der Schaden wird direkt gegeben"));
             }
             self.game.nick(foe, me, 10);
         }

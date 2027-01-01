@@ -2678,6 +2678,12 @@ impl Show {
             return;
         };
         self.stage.live = bout.phase == Phase::Fight && bout.over().is_none();
+        // Who needs a breather may stay away for a while.
+        self.stage.patience = [0, 1].map(|i| match bout.c[i].plan {
+            Plan::Cover => 3.5,
+            Plan::Box => 1.3,
+            Plan::Press | Plan::AllIn => 0.7,
+        });
         let mut look = self.stage.look(&mut self.game, dt);
         look.mash = input.presses.iter().filter(|p| **p == Press::Use).count() as u32;
         self.look = look;

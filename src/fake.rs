@@ -128,6 +128,8 @@ struct World {
     lamp: u32,
     /// Fighters never swing by themselves or on order.
     pacifist: bool,
+    /// The game circles at a distance instead of going in.
+    keeps_off: bool,
     /// The game never tells that somebody swings.
     blind: bool,
     no_peds: bool,
@@ -157,7 +159,7 @@ impl World {
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
             things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), bloody: BTreeSet::new(), led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
-            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, blind: false, no_peds: false, no_panels: false,
+            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
     }
@@ -229,7 +231,7 @@ impl World {
             let old = t.at;
             if (id != ME || self.led) && t.limp <= 0.0 && !t.cold {
                 let to = match t.task {
-                    Task::Fight(foe) => self.things.get(&foe).map(|f| (f.at, 1.2)),
+                    Task::Fight(foe) => self.things.get(&foe).map(|f| (f.at, if self.keeps_off { 2.9 } else { 1.2 })),
                     Task::Walk(to, left) => {
                         t.task = if left > dt { Task::Walk(to, left - dt) } else { Task::None };
                         Some((to, 0.2))
@@ -239,7 +241,12 @@ impl World {
                 if let Some((to, near)) = to {
                     let d = flat(t.at, to);
                     t.heading = heading(t.at, to);
-                    if d > near && t.swing.is_none() {
+                    if self.keeps_off && matches!(t.task, Task::Fight(_)) && d < 2.9 && t.swing.is_none() && t.since > 1.5 {
+                        // Backs off again after every exchange.
+                        let s = 2.0 * dt / d.max(0.1);
+                        t.at[0] -= (to[0] - t.at[0]) * s;
+                        t.at[1] -= (to[1] - t.at[1]) * s;
+                    } else if d > near && t.swing.is_none() {
                         let s = (2.5 * dt).min(d - near) / d;
                         t.at[0] += (to[0] - t.at[0]) * s;
                         t.at[1] += (to[1] - t.at[1]) * s;
@@ -946,6 +953,32 @@ impl Rig {
         assert!(self.show.hud.menu.is_none() && self.show.hud.fight.is_none());
         assert_eq!(self.show.career.open_bet, 0);
     }
+}
+
+/// As seen in the real game: the other one circles four metres away from somebody who only stands there.
+#[test]
+fn nobody_keeps_off_for_a_whole_round() {
+    let mut r = Rig::new("keeps-off");
+    r.w.borrow_mut().keeps_off = true;
+    r.bring();
+    r.take(0);
+    r.take(2);
+    r.until("the bout", 60.0, |s| s.fighting());
+    let (mut near, mut all) = (0, 0);
+    for _ in 0..(50.0 / DT) as u32 {
+        r.step(&[]);
+        if !r.show.fighting() {
+            break;
+        }
+        let w = r.w.borrow();
+        let me = w.things[&ME].at;
+        let foe = w.things.iter().filter(|(i, t)| **i != ME && matches!(t.task, Task::Fight(ME) | Task::Walk(..)) && !t.object).map(|(_, t)| flat(t.at, me)).fold(99.0, f32::min);
+        all += 1;
+        near += (foe < 2.0) as u32;
+    }
+    let log = r.show.log.join("\n");
+    assert!(log.contains("goes in") && near * 2 > all, "near {near} of {all}\n{log}");
+    assert!(r.w.borrow().wrong.is_empty(), "{:?}", r.w.borrow().wrong);
 }
 
 #[test]

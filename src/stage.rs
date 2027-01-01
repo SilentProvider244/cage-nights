@@ -137,6 +137,9 @@ struct Person {
     firm: f32,
     /// Their fight was cut off and has to be ordered again, whatever the game says about them.
     cut: bool,
+    /// Out of reach of the one they fight for this long, and on the way to them.
+    apart: f32,
+    closing: bool,
 }
 
 /// Getting up, watched until it is done.
@@ -167,7 +170,7 @@ struct Shot {
 
 impl Person {
     fn new(h: Handle, health: i32) -> Self {
-        Self { h, health, mute: 0.3, rest: 0.0, down: 0.0, ordered: 0.0, fresh: false, path: [[0.0; 3]; 3], leg: 3, still: 0.0, was: [0.0; 3], height: f32::NAN, rise: None, flat: 0.0, blow: 0.0, revive: 0.0, dead: 0.0, sent: None, stun: 0.0, turn: 9.0, lying: 0.0, drops: 0, knocked: false, stands: 0.0, reeled: 0.0, firm: 0.0, cut: false }
+        Self { h, health, mute: 0.3, rest: 0.0, down: 0.0, ordered: 0.0, fresh: false, path: [[0.0; 3]; 3], leg: 3, still: 0.0, was: [0.0; 3], height: f32::NAN, rise: None, flat: 0.0, blow: 0.0, revive: 0.0, dead: 0.0, sent: None, stun: 0.0, turn: 9.0, lying: 0.0, drops: 0, knocked: false, stands: 0.0, reeled: 0.0, firm: 0.0, cut: false, apart: 0.0, closing: false }
     }
 
     /// Reels from a blow. Never for long: whoever is hit again and again still gets to box.
@@ -276,6 +279,10 @@ pub struct Stage {
     slow: Option<(f32, f32, Instant)>,
     /// Orders given and followed: straight into the melee, one certain move.
     pub ways: [(u32, u32); 2],
+    /// How long each of the two puts up with being out of reach.
+    pub patience: [f32; 2],
+    /// How often somebody had to be told to go in.
+    pub went_in: u32,
     /// The two are boxing right now: whoever stands about is sent in again.
     pub live: bool,
     /// Fewer people come to watch.
@@ -493,6 +500,33 @@ struct One {
 }
 
 /// Looks at one body, and keeps the game's own health out of the way. Nothing when there is none.
+/// The game lets a fighter circle three or four metres away from somebody who only stands there, and may keep it up for a
+/// whole round. Whoever boxes here goes in: walks up, and is set to boxing again within reach. True at the first step.
+fn close_in(game: &mut Game, p: &mut Person, seen: &crate::logic::bout::Seen, foe: Handle, me: V3, to: V3, patience: f32, dt: f32) -> bool {
+    let d = flat(me, to);
+    if seen.swing || seen.react || seen.floored || seen.gone || p.stun > 0.0 {
+        (p.apart, p.closing) = (0.0, false);
+        return false;
+    }
+    if d < 1.6 {
+        p.apart = 0.0;
+        if std::mem::replace(&mut p.closing, false) {
+            game.go_for_it(p.h);
+            game.into_melee(p.h, foe, 0);
+        }
+        return false;
+    }
+    p.apart = if d > 2.1 || p.closing { p.apart + dt } else { 0.0 };
+    if p.apart < patience {
+        return false;
+    }
+    // Told again twice a second: the other one moves, too.
+    p.apart = patience - 0.5;
+    let k = ((d - 1.0) / d).max(0.0);
+    game.walk(p.h, [me[0] + (to[0] - me[0]) * k, me[1] + (to[1] - me[1]) * k, me[2]], 2.0, 1500);
+    !std::mem::replace(&mut p.closing, true)
+}
+
 fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::logic::bout::Seen) -> Option<One> {
     let Eye { mine, start, live, armed, ring } = *eye;
     let mut one = One::default();
@@ -632,7 +666,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, marks: true, sweat_next: 0.0, bled: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, marks: true, sweat_next: 0.0, bled: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -1362,6 +1396,14 @@ impl Stage {
             } else if again[side.i()] {
                 game.go_for_it(h);
                 game.combat(h, foe);
+            } else if live && let (Some(me), Some(to)) = (at[side.i()], at[side.other().i()]) {
+                let (patience, other) = (self.patience[side.i()], look.f[side.other().i()].floored);
+                if !other && let Some(p) = self.who(side) && close_in(game, p, &look.f[side.i()], foe, me, to, patience, dt) {
+                    self.went_in += 1;
+                    if self.went_in <= 6 {
+                        self.notes.push(format!("{side:?} goes in, {:.1} m apart", look.dist));
+                    }
+                }
             }
         }
         look
