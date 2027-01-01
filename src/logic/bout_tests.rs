@@ -44,7 +44,7 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
     let mut moving = 0.0f32;
     let mut floor = [0.0f32; 2];
     let mut flinch = 0.0f32;
-    let mut rests = 0.0f32;
+    let (mut rests, mut longest) = (0.0f32, 0.0f32);
     while b.over().is_none() {
         t += DT;
         assert!(t < 600.0, "the bout never ends: {:?}", b.phase);
@@ -71,7 +71,9 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
             look.f[0].away = 1.8;
         }
         let fighting = b.phase == Phase::Fight;
-        rests -= DT;
+        rests = if b.fists_rest() { rests + DT } else { 0.0 };
+        longest = longest.max(rests);
+        assert!(longest < 1.95, "the button is dead for {longest} s");
         if human && fighting && rests <= 0.0 && swing[0] < -0.2 && dist < 1.9 && rng.chance(w.punches * DT * 1.4) {
             swing[0] = 0.5;
             let hard = [9, 22, 40][rng.below(3)];
@@ -95,8 +97,6 @@ fn run(mut b: Bout, w: World, seed: u64, mut meddle: impl FnMut(f32, &mut Look))
         meddle(t, &mut look);
         for e in b.tick(DT, &look) {
             match e {
-                // No punch for a moment, and then they are out of reach.
-                Event::Covers(_, t) => (rests, moving) = (t, t + 0.5),
                 Event::Strike(Side::B, _) if w.deaf && flinch > 0.0 => {}
                 Event::Strike(s, _) if rng.chance(w.obeys) => {
                     swing[s.i()] = 0.75;

@@ -291,8 +291,8 @@ pub struct Stage {
     pub patience: [f32; 2],
     /// How often somebody had to be told to go in.
     pub went_in: u32,
-    /// The player gets no punch through for this long: the other one covers up.
-    covered: f32,
+    /// Who covered up, and how long ago their turn was over.
+    slips: Option<(Side, f32)>,
     /// The two are boxing right now: whoever stands about is sent in again.
     pub live: bool,
     /// Fewer people come to watch.
@@ -364,14 +364,6 @@ fn standing(p: V3) -> V3 {
     [p[0], p[1], p[2] + HIP]
 }
 
-/// The same spot, or the nearest one that far inside the fence.
-/// A step and a half away from the other one, but never into the fence.
-fn step_back(ring: Ring, at: V3, foe: V3) -> V3 {
-    let d = flat(at, foe).max(0.1);
-    let to = [at[0] + (at[0] - foe[0]) / d * 1.5, at[1] + (at[1] - foe[1]) / d * 1.5, at[2]];
-    hold_in(ring, to, 0.7)
-}
-
 /// From a place at the fence to one further along it and nearer to the middle. `None`: they do not stand at the fence.
 fn way_out(ring: Ring, at: V3, foe: V3) -> Option<V3> {
     if ring.inside(at, -0.9) {
@@ -381,6 +373,7 @@ fn way_out(ring: Ring, at: V3, foe: V3) -> Option<V3> {
     [0.9f32, -0.9].map(|d| ring.at(a + d, ring.inner - 1.3)).into_iter().max_by(|x, y| flat(*x, foe).total_cmp(&flat(*y, foe)))
 }
 
+/// The same spot, or the nearest one that far inside the fence.
 fn hold_in(ring: Ring, p: V3, room: f32) -> V3 {
     let (d, most) = (flat(p, ring.centre), ring.inner - room);
     if d <= most {
@@ -726,7 +719,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, covered: 0.0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false,
+            doctor: None, patience: [1.3; 2], went_in: 0, slips: None, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false,
             #[cfg(feature = "auto")]
             no_light: false,
             #[cfg(feature = "auto")]
@@ -1600,27 +1593,34 @@ impl Stage {
     }
 
     /// The flurry is over: the player's fists rest, and the other one may be sent in at once.
-    pub fn covers(&mut self, game: &mut Game, side: Side, seconds: f32) {
-        self.covered = seconds;
-        let (ring, foe) = (self.ring, self.who(side.other()).map(|p| p.h).and_then(|h| game.position(h)));
+    pub fn covers(&mut self, side: Side) {
         let Some(p) = self.who(side) else { return };
-        p.calm = 0.0;
-        // With the back to the fence they slip out along it first, past the side where the other one does not stand.
-        // Everywhere else it is a step back, out of reach: what is thrown then goes past, and everybody sees why.
-        let Some((ring, at, foe)) = ring.zip(game.position(p.h)).zip(foe).map(|((r, a), f)| (r, a, f)) else { return };
-        let (to, how) = way_out(ring, at, foe).map_or_else(|| (step_back(ring, at, foe), "steps back"), |to| (to, "slips away from the fence"));
-        game.walk(p.h, standing(to), 2.4, 900);
-        // Into it again as soon as they are out of the flinch and have their distance.
-        (p.calm, p.closing, p.apart) = (1.0, false, 0.0);
-        self.notes.push(format!("{side:?} {how}"));
+        // The answer may come at once.
+        (p.calm, p.stun) = (0.0, 0.0);
+        self.slips = Some((side, 0.0));
     }
 
-    /// Every frame of a fight.
-    pub fn fists_rest(&mut self, game: &mut Game, dt: f32) {
-        if self.covered > 0.0 {
-            self.covered -= dt;
+    /// Every frame of a fight. `rest`: the player gets no punch through now.
+    pub fn fists_rest(&mut self, game: &mut Game, rest: bool, dt: f32) {
+        if rest {
             game.no_punch();
+            return;
         }
+        let Some((side, t)) = self.slips.as_mut() else { return };
+        *t += dt;
+        // The arm comes back first. With the back to the fence they slip out along it then, past the side where the other
+        // one does not stand.
+        if *t < 0.35 {
+            return;
+        }
+        let side = *side;
+        self.slips = None;
+        let (ring, foe) = (self.ring, self.who(side.other()).map(|p| p.h).and_then(|h| game.position(h)));
+        let Some(p) = self.who(side).filter(|p| p.stun <= 0.0) else { return };
+        let Some(to) = ring.zip(game.position(p.h)).zip(foe).and_then(|((r, a), f)| way_out(r, a, f)) else { return };
+        game.walk(p.h, standing(to), 2.4, 900);
+        (p.calm, p.closing, p.apart) = (1.0, false, 0.0);
+        self.notes.push(format!("{side:?} slips away from the fence"));
     }
 
     /// One swing now. Two kinds of orders exist; the one that is followed more often in this game is used more.

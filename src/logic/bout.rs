@@ -19,13 +19,20 @@ const UNHEARD_PRESSED: f32 = 0.4;
 const ENOUGH: u32 = 3;
 /// Blows closer together than this are a flurry (seconds), and from the fourth on there is less behind them.
 const FLURRY: f32 = 1.1;
-/// No longer than this may a button do nothing: more than that feels broken.
-const COVER: f32 = 0.8;
+/// A flinch of the game is over after so long, and before that no order is followed.
+const COVER: f32 = 0.7;
+/// The button does nothing until the answer has come, and never longer than this: more than that feels broken.
+const COVER_MOST: f32 = 1.5;
+const UNHEARD_COVERED: f32 = 0.25;
 /// Closer together than this: the button is never let go. Measured at 0.73.
-const STORM: f32 = 0.9;
+const STORM: f32 = 0.85;
 const HASTY: f32 = 0.55;
+/// From the third of those on hardly anything is behind them.
+const MASHED: f32 = 0.35;
 /// A blow into the middle of it hurts more.
 const RUNS_INTO: f32 = 1.35;
+/// Whoever hammered away stands wide open to the answer out of the cover.
+const OPEN_TO: f32 = 2.1;
 /// A fighter gets a new task at most this often.
 pub const TASK_GAP: f32 = 4.0;
 const COUNT_TO: f32 = 10.0;
@@ -165,8 +172,7 @@ pub enum Event {
     /// Hit cleanly: no order for so many seconds.
     Stagger(Side, f32),
     Guard(Side),
-    /// Covers up after a flurry of the player and steps back. For so long no punch is thrown: just the time it takes them to
-    /// get out of the flinch. After that the distance does the rest.
+    /// Covers up after a flurry of the player, for at least so long, and hits back out of it: `fists_rest` until then.
     Covers(Side, f32),
     Plan(Side, Plan),
     Tired(Side),
@@ -229,6 +235,8 @@ pub struct Corner {
     /// Blows with no breath between them, and how many of those they take before they cover up.
     storm: u32,
     bears: u32,
+    /// Their turn: since when they cover up.
+    turn: Option<f32>,
     /// So many answers to it are out, and more follow.
     answers: u32,
     group: Option<Group>,
@@ -260,7 +268,7 @@ impl Corner {
         Self {
             style, hp, max, tank: 100.0, downs: 0, thrown: 0, landed: 0, ordered: 0, refused: 0, dealt: 0.0, fouls: 0,
             guard: 0.0, tired: false, points_off: 0.0, swing: None, since_swing: 99.0, next: 1.2, waiting: None,
-            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, storm: 0, bears: 4, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
+            since_task: 0.0, misses: 0, hits_row: 0, unanswered: 0, since_hit: 99.0, in_flurry: 0, storm: 0, bears: 4, turn: None, answers: 0, group: None, last_stand: None, out_for: 0.0, cold_lock: 0.0, counter: false,
             dry: 0, react_for: 0.0, dead_for: 0.0, stun: 0.0, steady: 0.0, plan: Plan::Box, plan_for: 4.0,
         }
     }
@@ -637,7 +645,9 @@ impl Bout {
         if swing.heavy {
             took *= 1.7;
         }
-        if swing.answer {
+        if self.c[s.i()].turn.is_some() {
+            took *= OPEN_TO;
+        } else if swing.answer {
             took *= RUNS_INTO;
         }
         if self.c[s.i()].last_stand.is_some_and(|t| t > 0.0) {
@@ -654,6 +664,11 @@ impl Bout {
         }
         let weight = if blocked { Weight::Light } else if swing.heavy { Weight::Heavy } else { Weight::Solid };
         self.land(s.other(), weight, took, blocked, by_game, out);
+    }
+
+    /// The player gets no punch through now: the other one covers up, or their answer is on its way.
+    pub fn fists_rest(&self) -> bool {
+        self.phase == Phase::Fight && self.c.iter().any(|c| c.turn.is_some())
     }
 
     #[cfg(feature = "auto")]
@@ -693,6 +708,7 @@ impl Bout {
         let guard = v.guard > 0.0;
         let tired = v.tired;
         let hasty = v.since_hit < FLURRY && v.in_flurry >= 3;
+        let mashed = v.since_hit < STORM && v.storm >= 2;
         v.in_flurry = if v.since_hit < FLURRY { v.in_flurry + 1 } else { 1 };
         v.storm = if v.since_hit < STORM { v.storm + 1 } else { 1 };
         let (weight, mut took) = match g.sum {
@@ -707,19 +723,26 @@ impl Bout {
         if tired {
             took *= 1.25;
         }
-        if hasty {
+        if mashed {
+            took *= MASHED;
+        } else if hasty {
             took *= HASTY;
         }
         self.land(on, weight, took, guard, true, out);
         // In the real game every blow makes them flinch, and nothing they are told gets them out of it: whoever kept the
         // button going landed sixty-four blows and took three. So a flurry ends, and the other one has a turn.
         if self.phase == Phase::Fight && self.over().is_none() && self.c[on.i()].storm >= self.c[on.i()].bears {
-            let (bears, long) = (4 + self.rng.below(2) as u32, self.rng.range(2.2, 2.8));
+            let (bears, long) = (3 + self.rng.below(2) as u32, self.rng.range(2.2, 2.8));
             let v = &mut self.c[on.i()];
             (v.storm, v.bears, v.stun, v.waiting, v.hits_row) = (0, bears, 0.0, None, 0);
             // Out of the flinch first, then an answer and mostly another one.
             (v.unanswered, v.answers, v.tired) = (ENOUGH, 0, false);
-            (v.guard, v.counter, v.next, v.steady) = (0.7, true, 0.0, long);
+            (v.guard, v.counter, v.next, v.steady) = (COVER, true, 0.0, long);
+            v.turn = Some(0.0);
+            // A swing that was on its way is stopped by the blow before.
+            if let Some(w) = v.swing.as_mut() {
+                w.done = true;
+            }
             out.push(Event::Covers(on, COVER));
         }
     }
@@ -851,6 +874,14 @@ impl Bout {
         if c.since_hit > 1.0 + FLURRY {
             (c.unanswered, c.answers) = (0, 0);
         }
+        if let Some(t) = c.turn.as_mut() {
+            *t += dt;
+            let answered = *t > COVER && c.swing.is_some_and(|w| w.done);
+            let coming = c.swing.is_some_and(|w| !w.done);
+            if answered || *t > COVER_MOST && !coming {
+                c.turn = None;
+            }
+        }
         let Some(style) = c.style else { return };
         c.since_task += dt;
         if let Some(t) = c.last_stand.as_mut() {
@@ -876,12 +907,12 @@ impl Bout {
         }
         let pressed = c.unanswered >= ENOUGH;
         // An order nobody followed.
-        if c.waiting.is_some_and(|(t, _)| t > if pressed { UNHEARD_PRESSED } else { UNHEARD }) {
+        if c.waiting.is_some_and(|(t, _)| t > if c.turn.is_some() { UNHEARD_COVERED } else if pressed { UNHEARD_PRESSED } else { UNHEARD }) {
             c.waiting = None;
             c.refused += 1;
             c.dry += 1;
             // Every order breaks off what they were about to do by themselves.
-            c.next = if pressed { 0.1 } else { 1.5 };
+            c.next = if c.turn.is_some() { 0.0 } else if pressed { 0.1 } else { 1.5 };
         }
         let stale = c.dry >= 3 && c.dry.is_multiple_of(3) || c.since_swing > 6.0;
         let hangs = c.swing.is_some_and(|w| w.hangs());
@@ -919,7 +950,8 @@ impl Bout {
             Plan::Cover => (1.35, -0.1),
             Plan::AllIn => (1.0, 0.1),
         };
-        let heavy = r < style.heavy + heavier || pressed && self.c[s.i()].answers == 0;
+        // Out of the cover it is a quick one.
+        let heavy = self.c[s.i()].turn.is_none() && (r < style.heavy + heavier || pressed && self.c[s.i()].answers == 0);
         let mut gap = style.pace[0] + (style.pace[1] - style.pace[0]) * self.rng.unit();
         gap *= quick;
         let c = &mut self.c[s.i()];

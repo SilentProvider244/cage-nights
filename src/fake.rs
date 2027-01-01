@@ -133,6 +133,9 @@ struct World {
     filming: bool,
     guarded: BTreeSet<u64>,
     lamp: u32,
+    /// Orders to throw no shadow, and to shine no more.
+    shadowless: u32,
+    dimmed: u32,
     /// Fighters never swing by themselves or on order.
     pacifist: bool,
     /// The game circles at a distance instead of going in.
@@ -166,7 +169,7 @@ impl World {
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
             things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), traffic: BTreeMap::new(), last_car: 0, marked_car: 0, no_parking: false, tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
-            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
+            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, shadowless: 0, dimmed: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
     }
@@ -421,6 +424,8 @@ impl Backend for Fake {
         if is(&c::GET_MAX_WANTED_LEVEL) { return one(w.max_wanted as u64); }
         if is(&c::SET_MAX_WANTED_LEVEL) { w.max_wanted = a[0] as i32; return one(0); }
         if is(&c::DISABLE_CONTROL_ACTION) { if a[0] != 0 || a[2] != 0 { w.bad("control".into()); } w.no_punch |= a[1] == crate::game::joaat("INPUT_MELEE_ATTACK") as u64; return one(0); }
+        if is(&c::SUPPRESS_SHADOW) { if a[2] != 1 { w.bad("shadow".into()); } w.shadowless += 1; return one(0); }
+        if is(&c::SET_LIGHTS_INTENSITY) { if fl(a[2]) != 0.0 { w.bad("lamp".into()); } w.dimmed += 1; return one(0); }
         if is(&c::DRAW_LIGHT_WITH_RANGE) { if a[2] != 255 { w.bad("light".into()); } if fl(a[5]) == 14.0 { w.lamp += 1; } return one(0); }
         if is(&c::GET_SCREEN_COORD_FROM_WORLD_COORD) { unsafe { *(a[2] as *mut f32) = 0.5; *(a[3] as *mut f32) = 0.4; } return one(1); }
         if is(&c::SET_TIME_SCALE) { w.pace = fl(a[0]); return one(0); }
@@ -466,7 +471,7 @@ impl Backend for Fake {
         #[cfg(feature = "auto")]
         if is(&c::SET_CONTROL_VALUE) { return one(1); }
         #[cfg(feature = "auto")]
-        if [&c::BLOCK_PED_REACTIONS, &c::SET_ENTITY_PROOFS, &c::SET_LIGHTS_INTENSITY, &c::SUPPRESS_SHADOW, &c::MELEE_REACTION_FLAG, &c::CLEAR_MELEE_FLAG].iter().any(|x| is(x)) { return one(0); }
+        if [&c::BLOCK_PED_REACTIONS, &c::SET_ENTITY_PROOFS, &c::MELEE_REACTION_FLAG, &c::CLEAR_MELEE_FLAG].iter().any(|x| is(x)) { return one(0); }
         #[cfg(feature = "auto")]
         if is(&c::GET_SELECTED_PED_WEAPON) { return one(if w.gun { 0x78F7_8BAD } else { 0x5595_784F }); }
         #[cfg(feature = "auto")]
@@ -1475,6 +1480,7 @@ fn strangers_box_until_the_player_steps_up() {
     }
     r.until("the bout", 90.0, |s| s.fighting() && s.with_player());
     assert_eq!(r.w.borrow().lamp, 0, "this place has lamps of its own");
+    assert!(r.w.borrow().shadowless > 20 && r.w.borrow().dimmed > 2, "the lamps throw the shadow of every wire again");
     r.until("the end", 400.0, |s| !s.fighting());
     r.run(12.0);
     // Left alone, the next two come.

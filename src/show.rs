@@ -2723,7 +2723,8 @@ impl Show {
             Plan::Box => 1.3,
             Plan::Press | Plan::AllIn => 0.7,
         });
-        self.stage.fists_rest(&mut self.game, dt);
+        let rest = self.bout.as_ref().is_some_and(Bout::fists_rest);
+        self.stage.fists_rest(&mut self.game, rest, dt);
         let mut look = self.stage.look(&mut self.game, dt);
         look.mash = input.presses.iter().filter(|p| **p == Press::Use).count() as u32;
         self.look = look;
@@ -2790,7 +2791,7 @@ impl Show {
             }
             Event::Engage(s) => self.stage.engage(&mut self.game, s),
             Event::Covers(s, long) => {
-                self.stage.covers(&mut self.game, s, long);
+                self.stage.covers(s);
                 self.covers += 1;
                 // Said the first time in a fight.
                 if self.covers == 1 && let Some(who) = self.last_foe {
