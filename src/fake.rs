@@ -2453,7 +2453,7 @@ fn messages_fit_on_the_phone() {
                 assert!(full.len() <= 240, "{} {full}", full.len());
             }
         }
-        assert_eq!(n, 7);
+        assert_eq!(n, 8);
     }
 }
 

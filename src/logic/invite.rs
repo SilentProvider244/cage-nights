@@ -15,6 +15,8 @@ pub enum Why {
     Rung,
     /// Seven fight nights are over.
     Season,
+    /// The one in the door to the next rung is ready.
+    Gate,
     Card,
 }
 
@@ -50,6 +52,9 @@ impl Career {
         }
         if let Some(id) = self.grudge() {
             return Some(Why::Grudge(id.to_owned()));
+        }
+        if !self.champion && self.gate().is_some() {
+            return Some(Why::Gate);
         }
         if quiet < 3 {
             return None;

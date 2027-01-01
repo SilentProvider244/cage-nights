@@ -1,4 +1,5 @@
 //! What stays: record, rung, rivals, open bets. Written to a temporary file first, with the last good one kept.
+use super::ladder::{NEEDED, RUNGS};
 use super::seasons::{Ground, Season};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -7,10 +8,8 @@ use std::io::Write;
 use std::path::Path;
 
 pub const TIERS: [&str; 5] = ["Nobody", "Regular", "Problem", "Contender", "Number one contender"];
-/// Wins in main events needed to leave each rung.
 /// How much a better fighter is worth, measured in `form_decides_bouts`.
 const EDGE: f32 = 1.0;
-const NEEDED: [u32; 4] = [1, 2, 2, 3];
 pub const STAKES: [i64; 6] = [0, 100, 250, 500, 1000, 2500];
 pub const MAX_PAYOUT: i64 = 60_000;
 
@@ -109,13 +108,15 @@ pub struct Career {
     /// Fights of four, and how many of them were won.
     pub fours: u32,
     pub fours_won: u32,
+    /// Who stands in the door of each rung; the last one holds the belt.
+    pub gates: Vec<String>,
 }
 
 impl Default for Career {
     fn default() -> Self {
         Self {
             version: 2, nights: 0, wins: 0, losses: 0, draws: 0, knockouts: 0, streak: 0, best_streak: 0, tier: 0, rung_wins: 0, champion: false,
-            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0, injuries: BTreeMap::new(), season: Season::default(), last_season: None, season_news: false, fought: false, grounds: Vec::new(), calm_nights: 0, fours: 0, fours_won: 0,
+            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0, injuries: BTreeMap::new(), season: Season::default(), last_season: None, season_news: false, fought: false, grounds: Vec::new(), calm_nights: 0, fours: 0, fours_won: 0, gates: Vec::new(),
         }
     }
 }
@@ -227,6 +228,7 @@ impl Career {
     }
 
     pub fn main_event(&mut self, id: &str, won: Option<bool>, by_knockout: bool) -> Progress {
+        let (gate, staffed) = (self.is_gate(id), self.gates.len() == RUNGS);
         let rival = self.rivals.entry(id.to_owned()).or_default();
         match won {
             None => {
@@ -241,7 +243,14 @@ impl Career {
                     self.champion = false;
                     self.tier = 4;
                     self.rung_wins = 0;
+                    if staffed {
+                        self.gates[RUNGS - 1] = id.to_owned();
+                    }
                     return Progress::LostBelt;
+                }
+                // Turned away at the door: another win, then another try.
+                if gate && self.tier < 4 {
+                    self.rung_wins = self.rung_wins.saturating_sub(1);
                 }
                 Progress::Same
             }
@@ -254,6 +263,13 @@ impl Career {
                 if self.champion {
                     self.defences += 1;
                     return Progress::Defended;
+                }
+                if staffed && !gate {
+                    // Somebody else than the one in the door: it brings the player there, not through it.
+                    if self.tier < 4 {
+                        self.rung_wins = (self.rung_wins + 1).min(NEEDED[self.tier as usize] - 1);
+                    }
+                    return Progress::Same;
                 }
                 if self.tier == 4 {
                     self.champion = true;

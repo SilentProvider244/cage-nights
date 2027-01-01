@@ -197,6 +197,7 @@ enum Page {
     OpenerStake(usize, usize, Side),
     Records,
     Cast,
+    Ladder,
     Next,
     /// The card is won, and somebody else wants a go.
     Late,
@@ -408,6 +409,8 @@ pub struct Show {
     extra: u32,
     /// Won since the cages opened: what the police would take.
     tonight: i64,
+    /// Bouts of the player's own tonight, won and lost, not yet written about.
+    bouts_tonight: [u32; 2],
     /// Seconds of the bout until the police come.
     raid: Option<f32>,
     /// On the run from them: what is at stake, how long already, and how long without a star.
@@ -444,8 +447,10 @@ impl Show {
             "save: {how:?}, {} wins, {} losses, rung {}, moves known {}/{}",
             career.wins, career.losses, career.tier, career.moves.len(), career.player_moves.len()
         )];
+        let mut rng = Rng::new(seed);
+        let mut dirty = career.people_the_ladder(&mut rng);
+        log.push(format!("the ladder: {:?}, next {:?}", career.gates, career.gate()));
         let places = PLACES.iter().chain(career.grounds.iter().enumerate().map(|(i, g)| ground(i, g.at, g.door))).collect();
-        let mut dirty = false;
         if career.open_bet > 0 {
             log.push(format!("the game was closed during a bout, {} go back", career.open_bet));
             career.owed = (career.owed + career.open_bet).min(career::MAX_PAYOUT);
@@ -457,9 +462,9 @@ impl Show {
         }
         Self {
             game, career, hud: Hud::default(), log, last_end: None, stage: Stage::new(seed ^ 0x51), sound, dir, talk: Talk::new(seed ^ 0x77),
-            rng: Rng::new(seed), mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
+            rng, mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
             shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: Vec::new(), places, pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
-            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
+            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, bouts_tonight: [0; 2], raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
             #[cfg(feature = "auto")]
             auto: Default::default(),
         }
@@ -590,6 +595,7 @@ impl Show {
             // Another save, another evening.
             (self.clock, self.letter, self.promised) = ((None, 0.0), None, None);
             (self.waiting, self.flight, self.tonight, self.limping, self.limp_check, self.stormed) = (None, None, 0, None, 0.0, false);
+            self.bouts_tonight = [0; 2];
         }
         // No clock, no word, no order while the game stands still.
         if held {
@@ -757,7 +763,7 @@ impl Show {
                 }
                 if before.is_some_and(|b| !open(b)) && open(now) {
                     self.promised = None;
-                    self.tonight = 0;
+                    (self.tonight, self.bouts_tonight) = (0, [0; 2]);
                     self.letter = self.career.opening().map(|why| (why, 4.0 + 12.0 * self.rng.unit()));
                     self.dirty = true;
                 } else if !open(now) {
@@ -811,10 +817,11 @@ impl Show {
             Why::Grudge(id) => fighters().iter().position(|f| f.id == *id),
             _ => None,
         };
-        let who = who.unwrap_or_else(|| self.opponent(&[]));
+        let who = who.unwrap_or_else(|| self.challenger());
         self.promised = Some(who);
         let (name, purse) = (fighters()[who].name.as_str(), self.career.purse());
         match why {
+            Why::Gate => tr!("{1} says nobody gets past. Win, and they will call you {2}. ${3} on top. {4} is closest.", name, t(TIERS[(self.career.tier + 1).min(4) as usize]), purse, near),
             Why::Belt => tr!("The belt is on the line tonight. You against {1}, ${2} for the winner. {3} is closest.", name, purse, near),
             Why::Defend => tr!("{1} wants your belt. ${2} if you keep it. {3} is closest.", name, purse, near),
             Why::Grudge(_) => tr!("{1} tells everybody how you went down. Come and shut that mouth. {2} is closest.", name, near),
@@ -825,7 +832,12 @@ impl Show {
 
     /// The next one for the player: whoever Crane wrote about, or somebody from the pack.
     fn challenger(&mut self) -> usize {
-        self.promised.unwrap_or_else(|| self.opponent(&[]))
+        let of = |id: &str| fighters().iter().position(|f| f.id == id);
+        if let Some(who) = self.promised.or_else(|| self.career.gate().and_then(of)) {
+            return who;
+        }
+        let later: Vec<usize> = self.career.still_above().iter().filter_map(|id| of(id)).collect();
+        self.opponent(&later)
     }
 
     // --- the player's body ---
@@ -1074,6 +1086,29 @@ impl Show {
         }
     }
 
+    fn count_tonight(&mut self, won: Option<bool>) {
+        match won {
+            Some(true) => self.bouts_tonight[0] += 1,
+            Some(false) => self.bouts_tonight[1] += 1,
+            None => {}
+        }
+    }
+
+    /// The player went home: how it was, and who comes next.
+    fn goodbye(&mut self) {
+        let [won, lost] = std::mem::take(&mut self.bouts_tonight);
+        if won + lost == 0 || !self.set.texts || self.flight.is_some() {
+            return;
+        }
+        let next = self.career.gate().and_then(|id| fighters().iter().find(|f| f.id == *id)).map(|f| f.name.clone());
+        let text = match next {
+            Some(name) => tr!("That was {1} won and {2} lost, ${3} for you. Next is {4}. Rest up.", won, lost, self.tonight.max(0), name),
+            None => tr!("That was {1} won and {2} lost, ${3} for you. Come back soon.", won, lost, self.tonight.max(0)),
+        };
+        self.log.push(format!("goodbye: {text}"));
+        self.letter_now(text);
+    }
+
     fn letter_now(&mut self, text: String) {
         if !self.game.text_message("Crane", &text, 8.0) {
             self.note(format!("Crane: {text}"), 8.0);
@@ -1251,6 +1286,7 @@ impl Show {
         }
         if away > if self.venue.is_some() { GONE_AT } else { 60.0 } {
             self.finish("the player is far away");
+            self.goodbye();
             return;
         }
         if !self.open_now() {
@@ -2042,7 +2078,7 @@ impl Show {
                 title: t("Records").into(),
                 sub: tr!("{1} nights, {2} by knockout, best streak {3}", c.nights, c.knockouts, c.best_streak),
                 items: {
-                    let mut v = vec![row(t("Rung"), rung.into()), row(t("Earned"), format!("${}", c.earned)), row(t("Title defences"), c.defences.to_string()), row(&tr!("Season {1}", c.season.number), tr!("night {1} of {2}   {3}-{4}", (c.season.nights + 1).min(SEASON), SEASON, c.season.wins, c.season.losses)), row(t("Fighters"), t("who wins, who loses").into())];
+                    let mut v = vec![row(t("Rung"), tr!("{1}, see the way up", rung)), row(t("Earned"), format!("${}", c.earned)), row(t("Title defences"), c.defences.to_string()), row(&tr!("Season {1}", c.season.number), tr!("night {1} of {2}   {3}-{4}", (c.season.nights + 1).min(SEASON), SEASON, c.season.wins, c.season.losses)), row(t("Fighters"), t("who wins, who loses").into())];
                     let mut known: Vec<_> = f.iter().map(|x| (x, c.rival(&x.id))).filter(|(_, r)| r.beat_player + r.lost_to_player > 0).collect();
                     known.sort_by_key(|(_, r)| std::cmp::Reverse(r.beat_player + r.lost_to_player));
                     v.extend(known.iter().take(5).map(|(x, r)| row(&x.name, tr!("you {1} : {2} them", r.lost_to_player, r.beat_player))));
@@ -2050,6 +2086,14 @@ impl Show {
                 },
                 ..MenuView::default()
             },
+            Page::Ladder => {
+                let name = |r: usize| c.gates.get(r).and_then(|id| f.iter().find(|x| x.id == *id)).map_or("?", |x| x.name.as_str());
+                let tier = c.tier.min(4) as usize;
+                let mut items: Vec<_> = (0..4).map(|r| row(t(TIERS[r + 1]), if c.champion || r < tier { tr!("{1}, beaten", name(r)) } else if r == tier && c.wins_to_gate() > 0 { tr!("{1}, after {2} more", name(r), c.wins_to_gate()) } else if r == tier { tr!("{1} is waiting", name(r)) } else { name(r).into() })).collect();
+                items.push(row(t("Champion"), if c.champion { t("You").into() } else { tr!("{1} has the belt", name(4)) }));
+                items.push(row(t("Back"), String::new()));
+                MenuView { title: t("The way up").into(), sub: t("Who stands in the door of each rung. Nobody gets past without a fight.").into(), items, ..MenuView::default() }
+            }
             Page::Cast => {
                 let mut known: Vec<_> = f.iter().map(|x| (x, c.form(&x.id))).filter(|(_, r)| r.wins + r.losses + r.draws > 0).collect();
                 known.sort_by(|a, b| b.1.strength().total_cmp(&a.1.strength()).then(b.1.wins.cmp(&a.1.wins)));
@@ -2127,7 +2171,9 @@ impl Show {
                 }
                 Row::Leave => self.left(),
             },
+            (Page::Records, 0) => self.show(Page::Ladder),
             (Page::Records, 4) => self.show(Page::Cast),
+            (Page::Ladder, _) => self.show(Page::Records),
             (Page::Four, 0) => {
                 let each = self.each();
                 if self.take(each) {
@@ -2440,6 +2486,7 @@ impl Show {
         match card {
             Card::Main { .. } if self.career.champion => t("Title defence").into(),
             Card::Main { .. } if self.career.tier == 4 => t("For the belt").into(),
+            Card::Main { who, .. } if self.career.is_gate(&fighters()[*who].id) => tr!("For the next rung: {1}", t(TIERS[(self.career.tier + 1).min(4) as usize])),
             Card::Main { stake: 0, .. } => tr!("Purse ${1}", self.prize()),
             Card::Main { stake, .. } => tr!("Purse ${1}, ${2} on yourself", self.prize(), stake),
             Card::Opener { stake: 0, .. } => t("The opener").into(),
@@ -2563,6 +2610,10 @@ impl Show {
         let [a, b] = card.slots();
         let Some(b) = b else { return };
         let mut foe = style(b, &self.career);
+        if matches!(card, Card::Main { .. }) && self.career.is_gate(&fighters()[b].id) {
+            // Whoever holds a door has earned it.
+            (foe.hp, foe.power) = (foe.hp * 1.1, foe.power * 1.05);
+        }
         if matches!(card, Card::Gauntlet { .. }) {
             let (round, k) = self.run.spot();
             let (hp, power) = survivor(round, k, self.run.hard);
@@ -2957,6 +3008,7 @@ impl Show {
                 self.tonight += (sum - each).max(0);
                 self.career.fours += 1;
                 self.career.fours_won += mine as u32;
+                self.count_tonight(Some(mine));
                 self.career.season_bout(Some(mine), sum - each);
                 self.career.sore = self.career.sore.max((1.0 - left.clamp(0.0, 1.0)) * 0.12).min(career::SORE);
                 self.announce("over");
@@ -3055,6 +3107,7 @@ impl Show {
                     let quick = winner == Some(Side::A) && knockout && self.bout.as_ref().is_some_and(|b| b.round == 1 && b.age < QUICK);
                     let bonus = if quick { self.prize() / 5 } else { 0 };
                     let purse = self.prize() + bonus;
+                    let at_door = self.career.is_gate(&id) && !self.career.champion && self.career.tier < 4;
                     // Whoever wins the card can go on, three times at most.
                     let more = winner == Some(Side::A) && self.extra < AFTER_HOURS && (self.extra > 0 || self.night.is_some());
                     self.night = None;
@@ -3069,6 +3122,7 @@ impl Show {
                     self.career.earned += sum - stake;
                     self.owe(sum);
                     self.tonight += (sum - stake).max(0);
+                    self.count_tonight(winner.map(|w| w == Side::A));
                     self.career.season_bout(winner.map(|w| w == Side::A), sum - stake);
                     self.career.calm_nights = self.career.calm_nights.saturating_add(1).min(99);
                     if winner == Some(Side::B) && knockout {
@@ -3097,7 +3151,8 @@ impl Show {
                         None => {}
                     }
                     let extra = match progress {
-                        Progress::Rung => tr!("New rung: {1}", t(TIERS[self.career.tier.min(4) as usize])),
+                        Progress::Rung => tr!("{1} is behind you. New rung: {2}", fighters()[*who].name, t(TIERS[self.career.tier.min(4) as usize])),
+                        Progress::Same if at_door && winner == Some(Side::B) => tr!("{1} keeps the door shut. Win once more, then try again.", fighters()[*who].name),
                         Progress::Belt => t("You are the champion.").into(),
                         Progress::Defended => tr!("Defence number {1}", self.career.defences),
                         Progress::LostBelt => t("The belt is gone.").into(),

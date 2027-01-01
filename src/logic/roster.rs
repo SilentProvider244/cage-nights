@@ -16,6 +16,9 @@ pub struct Fighter {
     pub kind: String,
     /// One line for the introduction.
     pub tag: String,
+    /// Came from a file of the player's.
+    #[serde(default)]
+    pub guest: bool,
     pub lines: Lines,
 }
 

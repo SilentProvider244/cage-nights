@@ -3,6 +3,7 @@ pub mod bout;
 pub mod career;
 pub mod fray;
 pub mod invite;
+pub mod ladder;
 pub mod mood;
 pub mod ring;
 pub mod rng;
