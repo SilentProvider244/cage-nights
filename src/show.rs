@@ -2765,7 +2765,7 @@ impl Show {
             }
             Event::Engage(s) => self.stage.engage(&mut self.game, s),
             Event::Covers(s, long) => {
-                self.stage.covers(s, long);
+                self.stage.covers(&mut self.game, s, long);
                 self.covers += 1;
                 // Said the first time in a fight.
                 if self.covers == 1 && let Some(who) = self.last_foe {

@@ -345,6 +345,15 @@ fn standing(p: V3) -> V3 {
 }
 
 /// The same spot, or the nearest one that far inside the fence.
+/// From a place at the fence to one further along it and nearer to the middle. `None`: they do not stand at the fence.
+fn way_out(ring: Ring, at: V3, foe: V3) -> Option<V3> {
+    if ring.inside(at, -0.9) {
+        return None;
+    }
+    let a = crate::logic::ring::angle(at[1] - ring.centre[1], at[0] - ring.centre[0]);
+    [0.9f32, -0.9].map(|d| ring.at(a + d, ring.inner - 1.3)).into_iter().max_by(|x, y| flat(*x, foe).total_cmp(&flat(*y, foe)))
+}
+
 fn hold_in(ring: Ring, p: V3, room: f32) -> V3 {
     let (d, most) = (flat(p, ring.centre), ring.inner - room);
     if d <= most {
@@ -1522,10 +1531,18 @@ impl Stage {
     }
 
     /// The flurry is over: the player's fists rest, and the other one may be sent in at once.
-    pub fn covers(&mut self, side: Side, seconds: f32) {
+    pub fn covers(&mut self, game: &mut Game, side: Side, seconds: f32) {
         self.covered = seconds;
-        if let Some(p) = self.who(side) {
-            p.calm = 0.0;
+        let (ring, foe) = (self.ring, self.who(side.other()).map(|p| p.h).and_then(|h| game.position(h)));
+        let Some(p) = self.who(side) else { return };
+        p.calm = 0.0;
+        // With the back to the fence they slip out along it first, past the side where the other one does not stand.
+        let Some((ring, at, foe)) = ring.zip(game.position(p.h)).zip(foe).map(|((r, a), f)| (r, a, f)) else { return };
+        if let Some(to) = way_out(ring, at, foe) {
+            game.walk(p.h, standing(to), 2.4, 900);
+            p.calm = 0.9;
+            self.covered += 0.5;
+            self.notes.push(format!("{side:?} slips away from the fence"));
         }
     }
 
@@ -2207,7 +2224,20 @@ mod four;
 
 #[cfg(test)]
 mod tests {
-    use super::certain_way;
+    use super::{certain_way, flat, way_out};
+    use crate::logic::ring::Ring;
+
+    #[test]
+    fn nobody_is_held_at_the_fence() {
+        let ring = Ring { centre: [0.0; 3], inner: 3.3, door: 0.0 };
+        assert!(way_out(ring, [1.0, 0.5, 0.0], [0.0; 3]).is_none());
+        for k in 0..16 {
+            let a = k as f32 * 0.39;
+            let (at, foe) = (ring.at(a, 3.0), ring.at(a + 0.25, 1.9));
+            let to = way_out(ring, at, foe).unwrap();
+            assert!(ring.inside(to, -0.8) && flat(to, foe) > 1.2 && flat(to, at) > 1.5, "{at:?} {to:?}");
+        }
+    }
 
     /// The numbers are from fights in the real game.
     #[test]
