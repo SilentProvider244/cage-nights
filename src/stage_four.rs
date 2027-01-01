@@ -127,7 +127,8 @@ impl Stage {
 
     pub fn strike_at(&mut self, game: &mut Game, i: usize, foe: usize, moves: &[u32]) {
         let Some((h, foe)) = self.handle_of(game, i).zip(self.handle_of(game, foe)).filter(|_| i > 0) else { return };
-        let certain = !moves.is_empty() && self.rng.chance(0.85);
+        let calm = self.one_of_four(i).is_some_and(|p| p.calm > 0.0);
+        let certain = !moves.is_empty() && certain_way(self.ways, calm, self.rng.unit());
         if certain {
             let start = self.rng.below(moves.len());
             for k in 0..moves.len().min(5) {

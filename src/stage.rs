@@ -502,6 +502,17 @@ struct One {
 /// Seen in the real game: with an order every second and a half a blow came every seven seconds, left alone one in two.
 const CALM: f32 = 3.5;
 
+/// Two kinds of orders to swing: to box on, and one certain swing. Which of them is followed differs from fight to fight,
+/// so both are tried, and then the better one is used. Somebody just sent in is rather left alone than given a bad one.
+fn certain_way([task, one]: [(u32, u32); 2], calm: bool, roll: f32) -> bool {
+    let share = |w: (u32, u32)| w.1 as f32 / w.0.max(1) as f32;
+    if calm {
+        one.0 < 3 || share(one) > 0.3
+    } else {
+        task.0 >= 3 && (one.0 < 3 || share(one) > share(task) || roll < 0.05)
+    }
+}
+
 /// The game lets a fighter circle three or four metres away from somebody who only stands there, and may keep it up for a
 /// whole round. Whoever boxes here goes in: walks up, and is set to boxing again within reach. True at the first step.
 fn close_in(game: &mut Game, p: &mut Person, seen: &crate::logic::bout::Seen, foe: Handle, me: V3, to: V3, patience: f32, dt: f32) -> bool {
@@ -1467,7 +1478,10 @@ impl Stage {
         let Some(foe) = self.foe_of(game, side) else { return };
         let mine = self.you.map(|p| p.h);
         let Some(p) = self.who(side).filter(|p| Some(p.h) != mine && p.rest <= 0.0 && p.stun <= 0.0) else { return };
-        p.rest = crate::logic::bout::TASK_GAP - 0.1;
+        if p.calm > 0.0 {
+            return;
+        }
+        (p.rest, p.calm) = (crate::logic::bout::TASK_GAP - 0.1, CALM);
         let h = p.h;
         p.still = 0.0;
         game.go_for_it(h);
@@ -1487,10 +1501,8 @@ impl Stage {
         let hangs = self.who(side).is_some_and(|p| p.blow > 2.5);
         // Only a certain swing gets anybody out of a flinch.
         let flinches = self.who(side).map(|p| p.h).is_some_and(|h| game.melee(h).1);
-        let [task, one] = self.ways;
-        let share = |w: (u32, u32)| w.1 as f32 / w.0.max(1) as f32;
-        let certain = !moves.is_empty()
-            && (hangs || flinches || one.0 < 6 || if task.0 < 3 { self.rng.chance(0.85) } else { share(one) >= share(task) || self.rng.chance(0.1) });
+        let calm = self.who(side).is_some_and(|p| p.calm > 0.0);
+        let certain = !moves.is_empty() && (hangs || flinches || certain_way(self.ways, calm, self.rng.unit()));
         if certain {
             let start = self.rng.below(moves.len());
             for k in 0..moves.len().min(5) {
@@ -2131,3 +2143,21 @@ impl Stage {
 
 #[path = "stage_four.rs"]
 mod four;
+
+#[cfg(test)]
+mod tests {
+    use super::certain_way;
+
+    /// The numbers are from fights in the real game.
+    #[test]
+    fn the_better_order_is_used() {
+        for ways in [[(10, 6), (28, 0)], [(17, 14), (40, 12)], [(3, 3), (22, 1)]] {
+            assert!(!certain_way(ways, false, 0.5), "{ways:?}");
+        }
+        assert!(certain_way([(30, 1), (62, 16)], false, 0.5));
+        // Both get their chance at first.
+        assert!(!certain_way([(1, 1), (22, 1)], false, 0.5) && certain_way([(3, 1), (0, 0)], false, 0.5));
+        // Just sent in: no order that nobody follows.
+        assert!(!certain_way([(1, 1), (22, 1)], true, 0.5) && certain_way([(1, 1), (10, 5)], true, 0.5));
+    }
+}
