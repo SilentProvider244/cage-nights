@@ -728,6 +728,11 @@ impl Game {
     }
 
     #[cfg(feature = "auto")]
+    pub fn selected(&mut self, h: Handle) -> u32 {
+        self.call(&c::GET_SELECTED_PED_WEAPON, &h.0).map_or(0, |r| r[0] as u32)
+    }
+
+    #[cfg(feature = "auto")]
     pub fn best_gun(&mut self, h: Handle) -> u32 {
         self.call(&c::GET_BEST_PED_WEAPON, &[h.0[0], h.0[1], 0, 0]).map_or(0, |r| r[0] as u32)
     }

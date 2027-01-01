@@ -448,6 +448,8 @@ impl Backend for Fake {
         #[cfg(feature = "auto")]
         if is(&c::SET_CONTROL_VALUE) { return one(1); }
         #[cfg(feature = "auto")]
+        if is(&c::GET_SELECTED_PED_WEAPON) { return one(if w.gun { 0x78F7_8BAD } else { 0x5595_784F }); }
+        #[cfg(feature = "auto")]
         if is(&c::GET_BEST_PED_WEAPON) { return one(0x78F7_8BAD); }
         if is(&c::IS_POINT_ON_ROAD) { return one(0); }
         if is(&c::VISE_CREATE_PED) || is(&c::VISE_CREATE_OBJECT) {

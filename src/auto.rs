@@ -73,7 +73,7 @@ impl Show {
         }
         if a.now.is_none() {
             // Everything happens at a cage that is open.
-            a.now = if self.mode == Mode::Open || self.side || a.todo.last() == Some(&"gun") { a.todo.pop() } else { None };
+            a.now = if self.mode == Mode::Open || self.side || matches!(a.todo.last(), Some(&"gun" | &"fists")) { a.todo.pop() } else { None };
             if let Some(what) = a.now {
                 (a.t, a.begun, a.felt, a.fights, a.helped, a.walked) = (0.0, false, 0, 0.0, 0, false);
                 // The save of the test may be broke, and the entry has to be paid.
@@ -82,7 +82,7 @@ impl Show {
                 }
                 a.cash = self.game.cash();
                 self.test(format!("Schritt {what}, {:?} in der Tasche, {:?}", a.cash, self.stage.count()));
-                (a.step, a.drawn) = (0.0, 0);
+                (a.step, a.drawn, a.key, a.hits) = (0.0, 0, 0, [0; 3]);
                 if what == "doctor" {
                     let body = self.me();
                     self.career.injure(&body);
@@ -99,6 +99,13 @@ impl Show {
         a.t += dt;
         a.button -= dt;
         let busy = !matches!(self.mode, Mode::Open | Mode::Idle) && !self.side;
+        if what == "fists" {
+            if self.auto_fists(&mut a, me, dt) {
+                a.now = None;
+            }
+            self.auto = a;
+            return;
+        }
         if what == "gun" {
             if self.auto_gun(&mut a, me, dt) {
                 self.game.stop_tasks(me);
@@ -261,6 +268,52 @@ impl Show {
         }
         self.test(format!("{} gun: am Käfig nach 5 s bewaffnet {armed}", if a.drawn == 0 { "OFFEN, nie bewaffnet," } else if armed { "FEHLER" } else { "OK" }));
         true
+    }
+
+    /// Away from any cage: how often a button becomes a blow, with empty hands and after every way to put a gun away.
+    fn auto_fists(&mut self, a: &mut Auto, me: Handle, dt: f32) -> bool {
+        const WAYS: [&str; 6] = ["ohne Waffe", "Mod steckt weg", "beste Waffe gesetzt", "Taste steckt weg", "Mod steckt weg, zweites Mal", "danach noch einmal"];
+        let Some(way) = WAYS.get(a.key) else { return true };
+        let armed = self.game.armed(me);
+        a.step += dt;
+        // Six seconds to get the hands empty the way it says, nine to hit.
+        if a.step < 6.0 {
+            let draws = matches!(a.key, 1 | 3 | 4);
+            let press = (0.5..0.65).contains(&a.step) || (2.0..2.15).contains(&a.step) && !armed && a.drawn == 0;
+            if draws && press {
+                self.game.press("INPUT_TOGGLE_HOLSTER");
+            }
+            a.drawn |= (draws && armed) as u32;
+            if a.step > 3.5 && a.step - dt <= 3.5 {
+                match a.key {
+                    1 | 4 => self.game.bare_hands(me),
+                    2 => {
+                        let best = self.game.best_gun(me);
+                        self.game.draw_gun(me, best);
+                    }
+                    _ => {}
+                }
+            }
+            if a.key == 3 && (3.5..3.65).contains(&a.step) {
+                self.game.press("INPUT_TOGGLE_HOLSTER");
+            }
+            return false;
+        }
+        let blow = self.game.melee(me).0;
+        a.hits[0] += (blow && !a.walked) as u32;
+        a.walked = blow;
+        let beat = (a.step - 6.0) % 0.75;
+        // With a gun in the hand the same button shoots.
+        if beat < 0.15 && !armed {
+            self.game.press(if (a.step - 6.0) % 1.5 < 0.75 { "INPUT_MELEE_ATTACK_LIGHT" } else { "INPUT_ATTACK" });
+        }
+        if a.step > 15.0 {
+            let (sel, fists) = (self.game.selected(me), self.game.fists(me));
+            self.test(format!("Faust {way}: {} Schläge auf 12 Tastendrücke, war bewaffnet {}, jetzt bewaffnet {armed}, gewählt {sel:08X}, leere Hand {fists:08X}", a.hits[0], a.drawn == 1));
+            (a.step, a.drawn, a.hits, a.walked) = (0.0, 0, [0; 3], false);
+            a.key += 1;
+        }
+        false
     }
 
     fn auto_button(&mut self, what: &str) -> Option<Press> {

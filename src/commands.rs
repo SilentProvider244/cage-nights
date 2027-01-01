@@ -95,6 +95,8 @@ pub const IS_POSITION_OCCUPIED: Cmd = Cmd { name: "MISC::IS_POSITION_OCCUPIED", 
 pub const SET_VEHICLE_ON_GROUND: Cmd = Cmd { name: "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", hash: 0xFE1F80AD8D9CCCDA, cells: 5 };
 pub const IS_VEHICLE_ON_ALL_WHEELS: Cmd = Cmd { name: "VEHICLE::IS_VEHICLE_ON_ALL_WHEELS", hash: 0xD69AB11FF2A2EE6A, cells: 2 };
 #[cfg(feature = "auto")]
+pub const GET_SELECTED_PED_WEAPON: Cmd = Cmd { name: "WEAPON::GET_SELECTED_PED_WEAPON", hash: 0xA8FED2547BDA3A0F, cells: 2 };
+#[cfg(feature = "auto")]
 pub const GET_BEST_PED_WEAPON: Cmd = Cmd { name: "WEAPON::GET_BEST_PED_WEAPON", hash: 0x7477751D7B7C1671, cells: 4 };
 #[cfg(feature = "auto")]
 pub const SET_CONTROL_VALUE: Cmd = Cmd { name: "PAD::SET_CONTROL_VALUE_NEXT_FRAME", hash: 0x045C4FA1175DA798, cells: 3 };
@@ -253,6 +255,8 @@ pub const ALL: &[&Cmd] = &[
     &IS_POSITION_OCCUPIED,
     &SET_VEHICLE_ON_GROUND,
     &IS_VEHICLE_ON_ALL_WHEELS,
+    #[cfg(feature = "auto")]
+    &GET_SELECTED_PED_WEAPON,
     #[cfg(feature = "auto")]
     &GET_BEST_PED_WEAPON,
     #[cfg(feature = "auto")]
