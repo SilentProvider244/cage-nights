@@ -11,6 +11,7 @@ pub mod lang;
 pub mod logic;
 pub mod maker;
 mod tuner;
+mod word;
 mod shirt;
 pub mod places;
 pub mod show;
@@ -22,6 +23,7 @@ mod record;
 
 use game::{Backend, Game, Made, Order};
 use pengvin_mod::config::{Config, ConfigId};
+use pengvin_mod::events::EVENT_EXCLUDE_SELF;
 use pengvin_mod::input::{
     PadVendor,
     PAD_A, PAD_B, PAD_DPAD_DOWN, PAD_DPAD_LEFT, PAD_DPAD_RIGHT, PAD_DPAD_UP, PAD_LEFT_SHOULDER, PAD_LEFT_THUMB, PAD_RIGHT_SHOULDER, PAD_RIGHT_THUMB, Pad, VK_BACK, VK_DOWN, VK_E, VK_ESCAPE, VK_Q, VK_RETURN, VK_S, VK_UP, VK_W,
@@ -180,6 +182,9 @@ struct Shared {
     touched: AtomicU32,
     ticks: AtomicU64,
     off: AtomicBool,
+    /// The player is in a fight of ours, and who has been told.
+    fights: AtomicBool,
+    word: Mutex<word::Word>,
     vise: Mutex<Option<(usize, u64)>>,
     data: PathBuf,
 }
@@ -254,6 +259,7 @@ impl Shared {
             show.0.hud = Hud::default();
             self.host.toast(&own("Cage Nights stopped. Your money goes back."), 6000);
         }
+        self.fights.store(show.0.in_a_fight() && !self.off.load(Ordering::Relaxed), Ordering::Relaxed);
         if show.0.boxing() {
             record::keep_clean();
         }
@@ -277,8 +283,17 @@ impl Shared {
         *lock(&self.hud) = (hud, Instant::now());
     }
 
+    /// To the other mods, by way of VISE's events.
+    fn tell(&self, text: Option<&str>) {
+        if let Some(text) = text {
+            let _ = self.host.events().emit("vise:emit_event", text, EVENT_EXCLUDE_SELF);
+        }
+    }
+
     fn stop(&self) {
         self.off.store(true, Ordering::Relaxed);
+        // Said with the next frame: VISE may be the one that is closing down right now.
+        self.fights.store(false, Ordering::Relaxed);
         self.wants.store(0, Ordering::Relaxed);
         if let Some(mut show) = lock(&self.show).take() {
             let _ = catch_unwind(AssertUnwindSafe(|| show.0.close()));
@@ -416,6 +431,8 @@ impl NativeMod for CageNights {
             touched: AtomicU32::new(0),
             ticks: AtomicU64::new(0),
             off: AtomicBool::new(false),
+            fights: AtomicBool::new(false),
+            word: Mutex::new(word::Word::default()),
             vise: Mutex::new(None),
             data: PathBuf::from(host.data_dir()),
         });
@@ -468,6 +485,12 @@ impl NativeMod for CageNights {
     }
 
     fn tick(&self, _frame: u32, dt: f64, player_ready: bool) {
+        let was = lock(&self.shared.word).on;
+        let said = lock(&self.shared.word).next(self.shared.fights.load(Ordering::Relaxed), self.shared.ticks.load(Ordering::Relaxed), dt);
+        self.shared.tell(said);
+        if said.is_some_and(|s| (s == word::ON) != was) {
+            self.shared.log(if was { "other mods told: no fight any more" } else { "other mods told: a fight is on" });
+        }
         // Without VISE nothing would ever happen: say so once instead of staying silent.
         if !player_ready || self.shared.ticks.load(Ordering::Relaxed) > 0 {
             return;
@@ -561,6 +584,8 @@ impl NativeMod for CageNights {
 
     fn shutdown(&self) {
         record::unwatch(self.shared.host);
+        let last = lock(&self.shared.word).end();
+        self.shared.tell(last);
         self.shared.stop();
         unhook(&self.shared);
         self.bridge.shutdown_bridge();

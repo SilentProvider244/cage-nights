@@ -504,6 +504,11 @@ impl Show {
         self.stage.up()
     }
 
+    /// The player, not two others they only watch.
+    pub fn in_a_fight(&self) -> bool {
+        self.fighting() && !self.side
+    }
+
     pub fn fighting(&self) -> bool {
         matches!(self.mode, Mode::Fight | Mode::Four)
     }
