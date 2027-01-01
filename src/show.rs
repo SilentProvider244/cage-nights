@@ -1029,14 +1029,22 @@ impl Show {
 
     // --- the crowd shouts ---
 
-    fn shout(&mut self, what: &[&'static str]) {
-        if self.hoarse > 0.0 || self.talk.busy() || !self.set.subtitles || !self.heard() {
+    fn shout(&mut self, mood: &str) {
+        if self.hoarse > 0.0 || !self.heard() {
             return;
         }
-        self.hoarse = 9.0;
-        let text = t(what[self.rng.below(what.len())]);
-        let text = format!("{}: {text}", t("Crowd"));
-        self.game.subtitle(&text, 2.5);
+        let what: &[&str] = match mood {
+            "dull" => &DULL,
+            "wow" => &WOW,
+            _ => &WORRIED,
+        };
+        let all: Vec<String> = what.iter().map(|w| t(w).to_owned()).collect();
+        let say = self.talk.crowd(mood, &all, t("Crowd"));
+        if let Some(Say::Start(line)) = &say {
+            self.hoarse = 9.0;
+            self.log.push(format!("somebody shouts: {}, {}", line.id, line.text));
+            self.say(say);
+        }
     }
 
     // --- the police ---
@@ -2713,7 +2721,7 @@ impl Show {
         self.hoarse -= dt;
         if self.mood.bored() && self.heard() {
             self.stage.bored(&mut self.game);
-            self.shout(&DULL);
+            self.shout("dull");
         }
         let on = self.bout.as_ref().is_some_and(|b| b.phase == Phase::Fight && b.over().is_none());
         if let Some(left) = self.raid.as_mut().filter(|_| on) {
@@ -2889,9 +2897,9 @@ impl Show {
         }
         let victim = card.slots()[on.i()];
         if card.with_player() && on == Side::A && left < 0.3 && self.rng.chance(0.3) {
-            self.shout(&WORRIED);
+            self.shout("worried");
         } else if hard && !blocked && self.rng.chance(0.2) {
-            self.shout(&WOW);
+            self.shout("wow");
         }
         if hard && self.rng.chance(0.3) {
             self.announce("big_hit");
@@ -2944,7 +2952,7 @@ impl Show {
         self.hoarse -= dt;
         if self.mood.bored() {
             self.stage.bored(&mut self.game);
-            self.shout(&DULL);
+            self.shout("dull");
         }
         for e in news {
             self.four_news(e, &card);
@@ -2984,9 +2992,9 @@ impl Show {
                 }
                 let left = self.fray.as_ref().map_or(1.0, |f| f.m[on].hp / f.m[on].max);
                 if on == 0 && left < 0.3 && self.rng.chance(0.25) {
-                    self.shout(&WORRIED);
+                    self.shout("worried");
                 } else if hard && self.rng.chance(0.2) {
-                    self.shout(&WOW);
+                    self.shout("wow");
                 } else if let Some(w) = who(on).filter(|_| by == 0 && left > 0.0)
                     && self.rng.chance(0.5)
                 {

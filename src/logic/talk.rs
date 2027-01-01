@@ -92,6 +92,8 @@ pub enum Say {
 struct Now {
     left: f32,
     rank: u8,
+    /// Somebody at the fence: no blow shuts them up.
+    crowd: bool,
 }
 
 pub struct Talk {
@@ -142,7 +144,7 @@ impl Talk {
     }
 
     fn start(&mut self, line: Line, rank: u8) -> Say {
-        self.now = Some(Now { left: guess(&line.text), rank });
+        self.now = Some(Now { left: guess(&line.text), rank, crowd: false });
         self.quiet = 0.0;
         Say::Start(line)
     }
@@ -194,9 +196,22 @@ impl Talk {
         Some(self.start(line, rank))
     }
 
+    /// Somebody at the fence, only into silence. Crane's announcements cut them off, chatter waits for them.
+    pub fn crowd(&mut self, mood: &str, all: &[String], who: &str) -> Option<Say> {
+        if self.busy() || self.quiet < 0.6 {
+            return None;
+        }
+        let (id, text) = self.pick("crowd", mood, all)?;
+        let say = self.start(Line { id, who: who.into(), fighter: None, text }, 2);
+        if let Some(n) = self.now.as_mut() {
+            n.crowd = true;
+        }
+        Some(say)
+    }
+
     /// A hard blow shuts a fighter up in the middle of the sentence.
     pub fn cut(&mut self) -> Option<Say> {
-        if self.now.as_ref().is_some_and(|n| n.rank <= 3) {
+        if self.now.as_ref().is_some_and(|n| n.rank <= 3 && !n.crowd) {
             self.now = None;
             self.quiet = 1.2;
             return Some(Say::Stop);
@@ -248,6 +263,17 @@ mod tests {
             Some(Say::Start(l)) => l.id,
             other => panic!("no line: {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_crowd_never_talks_over_anybody() {
+        let all: Vec<String> = ["One!", "Two!"].map(String::from).into();
+        let mut t = Talk::new(9);
+        assert_eq!(text(t.crowd("wow", &all, "Crowd")).len(), "crowd_wow_1".len());
+        // Not two of them, no chatter and no blow in between, but Crane.
+        assert!(t.crowd("wow", &all, "Crowd").is_none() && t.fighter(0, Cue::Swing).is_none() && t.cut().is_none());
+        assert!(text(t.announce("down")).starts_with("announcer_"));
+        assert!(t.crowd("wow", &all, "Crowd").is_none(), "into Crane's words");
     }
 
     #[test]

@@ -8,6 +8,7 @@
 - **VISE** by letilav0, MIT: people, objects, cash and subtitles are ordered through its commands, and its public lists of commands and props were used. How a creation order reports its object back (`src/maker.rs`) was worked out by VISE.
 - **Subtitles** use the game's own display. How it is called was worked out by VISE (MIT), ViceNet (MIT) and larp; this mod goes through VISE's command.
 - **Voices**: designed and spoken with ElevenLabs. No cloned voices, no real fighters. Made on a paid plan (Creator), which allows commercial use and passing them on.
+- **Shouts from the crowd**: three ready-made voices from ElevenLabs' library, on the same plan.
 - **Crowd and bell**: ElevenLabs sound effects, made for the earlier versions on the same paid plan.
 - **The six places** were picked and measured for the earlier versions by burhan522 and are used again here.
 

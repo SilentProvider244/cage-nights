@@ -27,7 +27,7 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 **Seasons.** Seven nights with a fight make a season. Your career stays, the season record starts clean.
 
-**The crowd.** They film hot bouts, shout, and get bored when nobody throws anything. Before the bell the camera shows who you are up against.
+**The crowd.** They film hot bouts, shout out loud, and get bored when nobody throws anything. Before the bell the camera shows who you are up against.
 
 **Police.** Now and then they storm a fight. Get away and your winnings of the night stay yours, get caught and they are gone.
 
