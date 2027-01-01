@@ -23,15 +23,19 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 **Hurt.** A knockout leaves you limping, with less on the bar, until you sleep or pay the doctor at the cage. Jason and Lucia each carry their own injuries.
 
+**The way up.** On every rung somebody stands in the door, the same person for your whole career: beat them, or you do not get past. Lose, and you need another win before the next try. At the top somebody holds the belt. Who takes it from you has to be beaten to get it back, and old champions return. *Records* shows who waits where.
+
 **Seasons.** Seven nights with a fight make a season. Your career stays, the season record starts clean.
 
 **The crowd.** They film hot bouts, shout, and get bored when nobody throws anything. Before the bell the camera shows who you are up against.
 
 **Police.** Now and then they storm a fight. Get away and your winnings of the night stay yours, get caught and they are gone.
 
-**To your taste.** In the settings: half the people around the cage, one to three fights before yours on a full card, and *Shirt off* for Jason (off by default, other clothing mods may mind).
+**To your taste.** In the settings: half the people around the cage, parked cars that light it up, one to three fights before yours on a full card, and *Shirt off* for Jason (off by default, other clothing mods may mind).
 
 **Your own places.** *Bring the cage here*, then *Keep this cage here*: it stays on your map with a pin, six at most. At a closed cage you can wait until 22:00 where Crane will stand.
+
+**Your own files.** In the mod's data folder lie `fighters.txt`, `crowd.txt` and `places.txt`, each with an explanation: fighters without a voice, other people, and places with a pin.
 
 **Messages.** Some evenings Crane writes when the cages open: a title fight, somebody who beat you, a new rung, or just a good card. Whoever he names is there for you that night. Never two evenings in a row, and *Crane writes* in the settings turns it off. The message is only shown, nothing of it goes into the save of the game.
 
