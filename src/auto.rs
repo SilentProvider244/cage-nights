@@ -110,6 +110,11 @@ impl Show {
         if what == "raid" && self.mode == Mode::Fight && self.raid.is_none() && a.fights < 1.0 {
             (self.raid, self.tonight) = (Some(6.0), 50);
         }
+        if (a.t / 10.0) as u32 != ((a.t - dt) / 10.0) as u32 {
+            let at = self.game.position(me);
+            let far = at.zip(self.stage.ring).map(|(p, r)| flat(p, r.centre));
+            self.test(format!("{what} {:.0} s: {:?}, Figur {at:.1?}, {far:.1?} m von der Mitte, wartet auf {:?}", a.t, self.mode, self.hud.wants));
+        }
         match self.mode {
             Mode::WalkIn { .. } if !self.side => self.auto_walk(&mut a, me, dt),
             Mode::Fight | Mode::Four if !self.side => self.auto_fight(&mut a, me, what, dt, input),
@@ -137,16 +142,17 @@ impl Show {
         a.step = 1.2;
         let (Some(r), Some(at)) = (self.stage.ring, self.game.position(me)) else { return };
         let Some(goal) = self.stage.crane(&mut self.game).or(self.venue.map(|i| self.places[i].host.0)) else { return };
-        // A step before him, on the side of the cage.
-        let d = flat(goal, r.centre).max(0.1);
-        let goal = [goal[0] + (r.centre[0] - goal[0]) / d * 1.5, goal[1] + (r.centre[1] - goal[1]) / d * 1.5, at[2]];
-        let gate = r.at(r.door, r.inner + 1.8);
+        // Two steps from him, towards the spot in front of the door.
+        let door = r.at(r.door, r.inner + 4.1);
+        let d = flat(goal, door).max(0.1);
+        let goal = [goal[0] + (door[0] - goal[0]) / d * 2.0, goal[1] + (door[1] - goal[1]) / d * 2.0, at[2]];
+        let front = r.at(r.door, r.inner + 4.1);
         let to = if r.inside(at, 0.0) {
-            if flat(at, r.at(r.door, r.inner - 1.0)) < 0.9 { gate } else { r.at(r.door, r.inner - 1.0) }
+            if flat(at, r.at(r.door, r.inner - 1.0)) < 0.9 { front } else { r.at(r.door, r.inner - 1.0) }
+        } else if flat(at, front) < 2.0 || flat(at, goal) < 2.0 {
+            goal
         } else {
-            let angle = |p: V3| crate::logic::ring::angle(p[1] - r.centre[1], p[0] - r.centre[0]);
-            let off = (angle(goal) - angle(at) + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-            if off.abs() < 0.4 { goal } else { r.at(angle(at) + off.clamp(-0.6, 0.6), r.inner + 2.4) }
+            front
         };
         self.game.walk(me, [to[0], to[1], to[2] + 1.0], 1.6, 3000);
     }
@@ -221,6 +227,11 @@ impl Show {
             };
             return (self.menu_for > 0.6).then_some(Press::Use);
         }
+        // The bets on two strangers opened instead: from there on to a fight of one's own.
+        if self.ringside.is_some() {
+            self.pick = 2;
+            return (self.menu_for > 0.6).then_some(Press::Use);
+        }
         match (self.mode == Mode::Open || self.side, self.hud.wants) {
             (true, Wants::Both) => Some(Press::Own),
             (true, Wants::Use) => Some(Press::Use),
@@ -235,18 +246,15 @@ impl Show {
             return;
         }
         a.step = 1.5;
-        let (gate, inside) = (r.at(r.door, r.inner + 1.6), r.inside(at, 0.3));
+        // The open door stands out on one side: always by the spot straight in front of it.
+        let (front, inside) = (r.at(r.door, r.inner + 4.1), r.inside(at, 0.3));
+        let here = crate::logic::ring::angle(at[1] - r.centre[1], at[0] - r.centre[0]);
+        let off = (r.door - here + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         let to = match (way, inside) {
             (true, true) if flat(at, r.centre) < 1.6 => return,
             (true, true) => r.centre,
-            // Around the fence to the door, then straight in.
-            (true, false) | (false, true) if flat(at, gate) < 1.5 || way && (at[0] - r.centre[0]) * r.door.cos() + (at[1] - r.centre[1]) * r.door.sin() > r.inner && flat(at, gate) < 2.5 => if way { r.at(r.door, r.inner - 1.5) } else { gate },
-            (true, false) => {
-                let here = crate::logic::ring::angle(at[1] - r.centre[1], at[0] - r.centre[0]);
-                let off = (r.door - here + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-                if off.abs() < 0.35 { gate } else { r.at(here + off.clamp(-0.6, 0.6), r.inner + 2.2) }
-            }
-            (false, true) if flat(at, r.at(r.door, r.inner - 0.9)) < 0.9 => gate,
+            (true, false) => if off.abs() < 0.22 { r.at(r.door, r.inner - 1.5) } else { front },
+            (false, true) if flat(at, r.at(r.door, r.inner - 0.9)) < 0.9 || off.abs() < 0.3 && flat(at, r.centre) > 1.5 => front,
             (false, true) => r.at(r.door, r.inner - 0.9),
             (false, false) => return,
         };
