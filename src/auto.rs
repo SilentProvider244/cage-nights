@@ -272,13 +272,13 @@ impl Show {
 
     /// Away from any cage: how often a button becomes a blow, with empty hands and after every way to put a gun away.
     fn auto_fists(&mut self, a: &mut Auto, me: Handle, dt: f32) -> bool {
-        const WAYS: [&str; 6] = ["ohne Waffe", "Mod steckt weg", "beste Waffe gesetzt", "Taste steckt weg", "Mod steckt weg, zweites Mal", "danach noch einmal"];
+        const WAYS: [&str; 7] = ["ohne Waffe", "ohne Waffe, Waffentasten gesperrt", "Mod steckt weg", "Mod steckt weg, Waffentasten gesperrt", "Taste steckt weg", "beste Waffe gesetzt", "ohne Zutun danach"];
         let Some(way) = WAYS.get(a.key) else { return true };
         let armed = self.game.armed(me);
         a.step += dt;
         // Six seconds to get the hands empty the way it says, nine to hit.
         if a.step < 6.0 {
-            let draws = matches!(a.key, 1 | 3 | 4);
+            let draws = matches!(a.key, 2 | 3 | 4);
             let press = (0.5..0.65).contains(&a.step) || (2.0..2.15).contains(&a.step) && !armed && a.drawn == 0;
             if draws && press {
                 self.game.press("INPUT_TOGGLE_HOLSTER");
@@ -286,21 +286,26 @@ impl Show {
             a.drawn |= (draws && armed) as u32;
             if a.step > 3.5 && a.step - dt <= 3.5 {
                 match a.key {
-                    1 | 4 => self.game.bare_hands(me),
-                    2 => {
+                    2 | 3 => self.game.bare_hands(me),
+                    5 => {
                         let best = self.game.best_gun(me);
                         self.game.draw_gun(me, best);
                     }
                     _ => {}
                 }
             }
-            if a.key == 3 && (3.5..3.65).contains(&a.step) {
+            if a.key == 4 && (3.5..3.65).contains(&a.step) {
                 self.game.press("INPUT_TOGGLE_HOLSTER");
             }
             return false;
         }
+        // As it is at the cage, every frame.
+        if matches!(a.key, 1 | 3) {
+            self.game.no_weapon_buttons();
+        }
         let blow = self.game.melee(me).0;
-        a.hits[0] += (blow && !a.walked) as u32;
+        // In the first, second and third part of the nine seconds.
+        a.hits[(((a.step - 6.0) / 3.0) as usize).min(2)] += (blow && !a.walked) as u32;
         a.walked = blow;
         let beat = (a.step - 6.0) % 0.75;
         // With a gun in the hand the same button shoots.
@@ -309,9 +314,12 @@ impl Show {
         }
         if a.step > 15.0 {
             let (sel, fists) = (self.game.selected(me), self.game.fists(me));
-            self.test(format!("Faust {way}: {} Schläge auf 12 Tastendrücke, war bewaffnet {}, jetzt bewaffnet {armed}, gewählt {sel:08X}, leere Hand {fists:08X}", a.hits[0], a.drawn == 1));
+            self.test(format!("Faust {way}: {} Schläge auf 12 Tastendrücke, je 3 s {:?}, war bewaffnet {}, jetzt bewaffnet {armed}, gewählt {sel:08X}, leere Hand {fists:08X}", a.hits.iter().sum::<u32>(), a.hits, a.drawn == 1));
             (a.step, a.drawn, a.hits, a.walked) = (0.0, 0, [0; 3], false);
             a.key += 1;
+            if a.key == WAYS.len() {
+                self.test("FERTIG".into());
+            }
         }
         false
     }
