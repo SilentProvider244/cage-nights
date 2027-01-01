@@ -10,7 +10,7 @@ use crate::logic::roster::{CROWD, fighters};
 use crate::places::PLACES;
 use crate::show::{Input, Press, Settings, Show, Wants};
 use crate::sound::Sound;
-use crate::stage::{BOARDS, HOST, REFEREES};
+use crate::stage::{BOARDS, DOCTORS, HOST, REFEREES};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -77,6 +77,11 @@ struct World {
     hour: i32,
     /// Text messages on the phone, and whether the phone takes them.
     letters: Vec<String>,
+    /// Minutes past the hour, who limps and how much, who throws hands like whom, and stars that were given.
+    minute: i32,
+    limps: BTreeMap<u64, f32>,
+    hands: BTreeMap<u64, u32>,
+    given: i32,
     no_phone: bool,
     mission: bool,
     vehicle: bool,
@@ -142,7 +147,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -266,7 +271,7 @@ impl World {
             t.health -= power;
             t.hit = 0.0;
             t.cold |= self.brutal;
-            if REFEREES.contains(&t.model) || t.model == HOST {
+            if REFEREES.contains(&t.model) || t.model == HOST || DOCTORS.contains(&t.model) {
                 self.wrong.push("somebody hit the referee or Crane".into());
             }
         }
@@ -394,7 +399,7 @@ impl Backend for Fake {
             return one(0);
         }
         if is(&c::IS_MODEL_VALID) {
-            let known = CROWD.contains(&a[0]) || crate::logic::roster::is_look(a[0]) || a[0] == HOST || REFEREES.contains(&a[0]) || BOARDS.contains(&a[0]) && !w.no_panels || PLACES.iter().any(|p| p.things.iter().any(|t| t.0 == a[0]));
+            let known = CROWD.contains(&a[0]) || crate::logic::roster::is_look(a[0]) || a[0] == HOST || DOCTORS.contains(&a[0]) || REFEREES.contains(&a[0]) || BOARDS.contains(&a[0]) && !w.no_panels || PLACES.iter().any(|p| p.things.iter().any(|t| t.0 == a[0]));
             return one(known as u64);
         }
         if is(&c::REQUEST_MODEL) { if !w.missing.contains(&a[0]) { w.requested.insert(a[0], 1); } return one(0); }
@@ -438,6 +443,13 @@ impl Backend for Fake {
             w.next += 1;
             w.captions.push(text);
             return one(w.next);
+        }
+        if is(&c::ADD_TO_CLOCK_TIME) {
+            if a[0] != 0 || a[1] as i32 > 59 || (a[1] as i32) < 0 || a[2] != 0 { w.bad(format!("clock {a:?}")); }
+            w.minute += a[1] as i32;
+            w.hour = (w.hour + w.minute / 60) % 24;
+            w.minute %= 60;
+            return one(0);
         }
         if is(&c::VISE_PHONE_NOTIFY) {
             let read = |p: u64| unsafe { std::ffi::CStr::from_ptr(p as *const std::ffi::c_char) }.to_str().expect("text").to_owned();
@@ -569,6 +581,18 @@ impl Backend for Fake {
         else if is(&c::IS_PED_GETTING_UP) { one((t.rising > 0.0 && t.rising < 1.2) as u64) }
         else if is(&c::IS_PED_IN_ANY_VEHICLE) { one((id == ME && w.vehicle) as u64) }
         else if is(&c::GET_PLAYER_WANTED_LEVEL) { one(w.wanted as u64) }
+        else if is(&c::SET_PLAYER_WANTED_LEVEL) {
+            if id != ME || w.ignored || w.max_wanted < 5 { w.bad(format!("stars for {id}, police off {}", w.ignored)); }
+            w.wanted = a[2] as i32;
+            w.given = w.given.max(w.wanted);
+            one(0)
+        }
+        else if is(&c::SET_PED_BRAWLING_STYLE) { if id == ME { w.bad("the player's own hands".into()); } w.hands.insert(id, a[2] as u32); one(0) }
+        else if is(&c::SET_PED_LOCO_INJURED) {
+            if id != ME || (a[2] != 0) != (fl(a[3]) > 0.0) { w.bad(format!("limp {a:?}")); }
+            if a[2] != 0 { w.limps.insert(id, fl(a[3])); } else { w.limps.remove(&id); }
+            one(0)
+        }
         else if is(&c::GET_INTERIOR_FROM_ENTITY) { one(0) }
         else if is(&c::IS_PED_ARMED) { one((id == ME && w.gun) as u64) }
         else if is(&c::IS_PED_IN_MELEE_COMBAT) { one((w.haunted || matches!(t.task, Task::Fight(_))) as u64) }
@@ -692,7 +716,7 @@ impl Rig {
         let sound = Arc::new(Sound::start(None, Path::new("/nowhere")));
         let mut show = Show::new(Game::new(Box::new(Fake(w.clone()))), sound, dir.clone(), seed);
         show.in_view = crate::show::SETTLED;
-        Self { w, show, set: Settings::default(), dir, t: 0.0, next_punch: 0.0, fights: true, gets_up: true, stays: false, hammers: false, pace: 1.35 }
+        Self { w, show, set: Settings { raids: false, camera: false, ..Settings::default() }, dir, t: 0.0, next_punch: 0.0, fights: true, gets_up: true, stays: false, hammers: false, pace: 1.35 }
     }
 
     fn step(&mut self, presses: &[Press]) {
@@ -2382,10 +2406,279 @@ fn messages_fit_on_the_phone() {
         for (en, own) in book["texts"].as_object().unwrap().iter().filter(|(k, _)| k.ends_with("is closest.")) {
             n += 1;
             for text in [en.as_str(), own.as_str().unwrap()] {
-                let full = crate::lang::fill(text, &[&name, &name, &99_999, &place]);
+                let full = crate::lang::fill(text, &[&name, &name, &99_999, &99_999, &place]);
                 assert!(full.len() <= 240, "{} {full}", full.len());
             }
         }
-        assert_eq!(n, 6);
+        assert_eq!(n, 7);
     }
+}
+
+fn at_crane(r: &mut Rig, place: usize) {
+    let p = &PLACES[place];
+    r.w.borrow_mut().hour = 23;
+    r.w.borrow_mut().me().at = [p.host.0[0] + 1.5, p.host.0[1], p.at[2] + 1.0];
+}
+
+/// Trained fighters throw hands like the heroes of the game, the others as they please.
+#[test]
+fn trained_hands_are_seen() {
+    let mut r = Rig::new("hands");
+    at_crane(&mut r, 1);
+    r.run(120.0);
+    let w = r.w.borrow();
+    let known = [crate::logic::roster::LIKE_JASON, crate::logic::roster::LIKE_LUCIA].map(joaat);
+    assert!(!w.hands.is_empty() && w.hands.values().all(|h| known.contains(h)), "{:?}", w.hands);
+    drop(w);
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("hands");
+}
+
+/// Beaten unconscious: a limp, less on the bar, and the doctor at the cage takes money for it. Sleep does it for nothing.
+#[test]
+fn a_beating_hurts_until_the_doctor_or_sleep() {
+    let mut r = Rig::new("doctor");
+    r.fights = false;
+    at_crane(&mut r, 1);
+    r.take(0);
+    r.take(0);
+    r.until("the end", 400.0, |s| s.last_end.is_some() && s.with_player());
+    let body = format!("{:016X}", 7);
+    assert_eq!(r.show.career.injury(&body), 1, "{}", r.show.log.join("\n"));
+    r.run(12.0);
+    assert!(r.w.borrow().limps.contains_key(&ME), "no limp");
+    assert!(r.show.career.season.losses == 1 && r.show.career.fought);
+    // The menu has a line for it as long as it hurts.
+    let cash = r.w.borrow().cash;
+    r.take(6);
+    r.run(3.0);
+    assert_eq!((r.w.borrow().cash, r.show.career.injury(&body)), (cash - 250, 0), "{}", r.show.log.join("\n"));
+    assert!(r.w.borrow().limps.is_empty());
+    // And sleep.
+    r.show.career.injure(&body);
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.run(5.0);
+    assert!(r.w.borrow().limps.contains_key(&ME));
+    r.w.borrow_mut().hour = 7;
+    r.run(4.0);
+    assert_eq!(r.show.career.injury(&body), 0);
+    assert!(r.w.borrow().limps.is_empty());
+    assert_eq!((r.show.career.season.nights, r.show.career.fought), (1, false), "the night counts once");
+    // Switched off in the middle of it, nobody keeps a limp.
+    r.show.career.injure(&body);
+    r.run(4.0);
+    r.show.close();
+    assert!(r.w.borrow().limps.is_empty());
+}
+
+/// The doctor stands near Crane and is talked to like him.
+#[test]
+fn the_doctor_stands_at_every_cage() {
+    for (i, p) in PLACES.iter().enumerate() {
+        let mut r = Rig::new(&format!("doc{i}"));
+        at_crane(&mut r, i);
+        r.run(25.0);
+        let doc = r.w.borrow().things.values().find(|t| DOCTORS.contains(&t.model)).map(|t| t.at);
+        let Some(doc) = doc else { panic!("{}: no doctor", p.name) };
+        assert!(flat(doc, p.host.0) < 2.6 && flat(doc, p.at) > 4.0, "{}", p.name);
+        let body = format!("{:016X}", 7);
+        r.show.career.injure(&body);
+        r.w.borrow_mut().me().at = [doc[0] + 0.8 * (doc[0] - p.host.0[0]).signum(), doc[1], p.at[2] + 1.0];
+        r.run(1.0);
+        let what = r.show.hud.prompt.clone();
+        if what.as_ref().is_some_and(|w| w.0 == "Doctor") {
+            r.step(&[Press::Use]);
+            r.run(0.5);
+            assert_eq!(r.show.career.injury(&body), 0, "{}", p.name);
+        } else {
+            assert!(r.show.hud.prompt.is_some(), "{}: {:?}", p.name, r.show.hud);
+        }
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.clean("doctor");
+    }
+}
+
+/// The card is won: up to three more, for half the purse each.
+#[test]
+fn after_the_card_somebody_wants_more() {
+    let mut r = Rig::new("late");
+    r.set.hurt = 0.3;
+    at_crane(&mut r, 1);
+    r.show.career.nights = 1;
+    r.take(4);
+    let (mut late, mut bouts) = (0, 0);
+    for _ in 0..(1500.0 / DT) as u32 {
+        let menu = r.show.hud.menu.as_ref().map(|m| m.title.clone());
+        match menu.as_deref() {
+            Some("They want more") => {
+                late += 1;
+                let before = r.show.career.earned;
+                let half = r.show.career.purse() / 2;
+                r.run(0.6);
+                r.step(&[Press::Use]);
+                r.until("the bout", 120.0, |s| s.fighting());
+                r.until("its end", 400.0, |s| !s.fighting());
+                bouts += 1;
+                if r.show.career.streak > 0 {
+                    let got = r.show.career.earned - before;
+                    assert!(got == half || got == half + half / 5, "{got} for {half}");
+                }
+            }
+            Some(_) if late == 0 => {
+                r.run(0.6);
+                r.step(&[Press::Use]);
+            }
+            Some(_) => break,
+            None if late > 0 && !r.show.busy() => break,
+            None => r.step(&[]),
+        }
+    }
+    assert!(late <= 3 && bouts == late, "{late} {bouts}");
+    println!("{late} fights after the card");
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("late");
+}
+
+/// Waiting at the closed cage runs the clock until ten and not further.
+#[test]
+fn the_night_can_be_waited_for() {
+    let mut r = Rig::new("wait");
+    let p = &PLACES[2];
+    r.w.borrow_mut().hour = 9;
+    r.w.borrow_mut().me().at = [p.host.0[0] + 1.0, p.host.0[1], p.at[2] + 1.0];
+    r.run(2.0);
+    assert_eq!(r.show.hud.wants, Wants::Use, "{:?}", r.show.hud);
+    r.show.career.injure("somebody");
+    r.step(&[Press::Use]);
+    r.run(7.0);
+    assert_eq!(r.w.borrow().hour, 22, "{}", r.show.log.join("\n"));
+    assert_eq!(r.show.career.injury("somebody"), 1, "to wait is not to sleep");
+    r.until("the cage", 20.0, |s| s.busy());
+    r.show.finish("test");
+    // Police in the middle of it: it stops.
+    r.w.borrow_mut().hour = 9;
+    r.run(4.0);
+    r.step(&[Press::Use]);
+    r.run(1.0);
+    r.w.borrow_mut().wanted = 1;
+    r.run(1.0);
+    let hour = r.w.borrow().hour;
+    r.run(5.0);
+    assert!(hour < 22 && r.w.borrow().hour == hour, "{hour}");
+    r.w.borrow_mut().wanted = 0;
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("wait");
+}
+
+/// The camera before the bell is given back every time, whatever happens meanwhile.
+#[test]
+fn the_camera_before_the_bell_goes_away() {
+    for (name, stop) in [("normal", 0.0), ("early", 1.5), ("late", 3.5)] {
+        let mut r = Rig::new(&format!("cam{name}"));
+        r.set.camera = true;
+        at_crane(&mut r, 1);
+        r.take(0);
+        r.take(0);
+        let mut seen = 0.0;
+        for _ in 0..(150.0 / DT) as u32 {
+            r.step(&[]);
+            seen += if r.w.borrow().filming { DT } else { 0.0 };
+            if r.show.fighting() || stop > 0.0 && seen > stop {
+                break;
+            }
+        }
+        if stop > 0.0 {
+            r.show.finish("test");
+        } else {
+            assert!((3.5..6.0).contains(&seen), "{name}: {seen}\n{}", r.show.log.join("\n"));
+        }
+        let w = r.w.borrow();
+        assert!(!w.filming && w.cams.is_empty(), "{name}: the camera stays");
+        drop(w);
+        r.show.finish("test");
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.clean(name);
+    }
+}
+
+/// The police storm a bout. Away from them the money stays, caught it is gone. Either way nobody is left behind.
+#[test]
+fn a_raid_ends_the_night() {
+    for caught in [false, true] {
+        let mut r = Rig::new(&format!("raid{caught}"));
+        r.set.raids = true;
+        at_crane(&mut r, 1);
+        r.show.career.nights = 9;
+        r.take(0);
+        // Hundreds of tries until the chance hits would take too long: the next bout is one.
+        r.show.career.calm_nights = 9;
+        r.take(2);
+        r.until("the bout", 120.0, |s| s.fighting());
+        r.show.raid_in(5.0, 800);
+        r.w.borrow_mut().cash = 5000;
+        r.run(8.0);
+        {
+            let w = r.w.borrow();
+            assert_eq!((w.wanted, w.ignored), (2, false), "{}", r.show.log.join("\n"));
+            assert!(!r.show.fighting() && r.show.career.open_bet == 0);
+        }
+        if caught {
+            r.w.borrow_mut().faded = true;
+            r.run(1.0);
+            r.w.borrow_mut().faded = false;
+            r.w.borrow_mut().wanted = 0;
+            r.run(4.0);
+            assert!(r.w.borrow().letters.iter().any(|l| l.contains("$800")), "{:?}\n{}", r.w.borrow().letters, r.show.log.join("\n"));
+        } else {
+            r.w.borrow_mut().me().at[0] += 90.0;
+            r.run(8.0);
+            r.w.borrow_mut().wanted = 0;
+            r.run(8.0);
+            assert!(r.w.borrow().letters.iter().any(|l| l.starts_with("You got out")), "{}", r.show.log.join("\n"));
+            assert!(r.w.borrow().cash >= 5000);
+        }
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.run(45.0);
+        assert!(!r.show.busy());
+        // Nothing more that night, and the next one is as always.
+        at_crane(&mut r, 1);
+        r.run(15.0);
+        assert!(!r.show.busy(), "up again the same night");
+        r.w.borrow_mut().hour = 12;
+        r.run(3.0);
+        r.w.borrow_mut().hour = 23;
+        r.until("the next night", 20.0, |s| s.busy());
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.clean("raid");
+    }
+}
+
+/// A cage that was brought somewhere can stay there, with Crane and a pin, over the next start, and be given up again.
+#[test]
+fn a_ground_of_their_own() {
+    let mut r = Rig::new("ground");
+    r.bring();
+    r.input(Input { keep: true, ..Input::default() });
+    r.run(2.0);
+    assert_eq!(r.show.career.grounds.len(), 1, "{}", r.show.log.join("\n"));
+    assert_eq!(r.w.borrow().blips.len(), PLACES.len() + 1);
+    let at = r.show.career.grounds[0].at;
+    r.show.finish("test");
+    r.w.borrow_mut().me().at = [at[0] + 400.0, at[1], at[2] + 1.0];
+    r.clean("ground");
+    let (dir, w) = (r.dir.clone(), r.w.clone());
+    r.show.close();
+    drop(r);
+    w.borrow_mut().blips.clear();
+    let mut r = Rig::at(dir, 5);
+    r.w.borrow_mut().me().at = [at[0] + 60.0, at[1], at[2] + 1.0];
+    r.w.borrow_mut().hour = 23;
+    r.run(25.0);
+    assert!(r.show.busy(), "{}", r.show.log.join("\n"));
+    assert!(r.w.borrow().things.values().any(|t| t.model == HOST), "no Crane there");
+    r.input(Input { forget: true, ..Input::default() });
+    r.run(2.0);
+    assert!(r.show.career.grounds.is_empty() && r.w.borrow().blips.len() == PLACES.len());
+    r.w.borrow_mut().me().at[0] += 900.0;
+    r.clean("ground gone");
 }

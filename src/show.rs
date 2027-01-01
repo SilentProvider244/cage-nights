@@ -11,15 +11,23 @@ use crate::logic::ring::{Ring, V3, candidates, flat, spread};
 use crate::logic::rng::Rng;
 use crate::logic::roster::{Fighter, fighters, in_form, trained};
 use crate::logic::talk::{Cue, Say, Talk};
-use crate::places::PLACES;
+use crate::logic::seasons::{MOST_GROUNDS, SEASON, slept};
+use crate::places::{PLACES, Place};
 use crate::sound::{Fx, Levels, Sound};
-use crate::stage::{HIP_HOP, METAL, Stage};
+use crate::stage::{HIP_HOP, METAL, OPENING, Stage};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The purse of the main event after two bouts before it, against the plain one.
 const FULL_CARD: f32 = 1.5;
 const BEFORE_YOU: u32 = 2;
+/// Fights after a card that was won.
+const AFTER_HOURS: u32 = 3;
+/// Over within so many seconds: a fifth on top.
+const QUICK: f32 = 30.0;
+/// How often the police come to a bout of the player's, and after how many quiet ones at the earliest.
+const RAID: f32 = 0.07;
+const QUIET: u32 = 4;
 /// A menu takes no choice in its first moments.
 const MENU_REST: f32 = 0.45;
 /// Time to bet on two strangers.
@@ -55,6 +63,9 @@ pub struct Input {
     pub presses: Vec<Press>,
     pub bring: bool,
     pub stop: bool,
+    /// The cage that was brought here stays on the map, or the nearest of those goes.
+    pub keep: bool,
+    pub forget: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +75,12 @@ pub struct Settings {
     pub subtitles: bool,
     /// Crane writes when there is something to come for.
     pub texts: bool,
+    /// The camera before the bell.
+    pub camera: bool,
+    /// Now and then the police come.
+    pub raids: bool,
+    /// Walks badly after a beating.
+    pub limp: bool,
     /// How hard fighters hit, 1.0 is normal.
     pub hurt: f32,
     pub levels: Levels,
@@ -71,7 +88,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { any_hour: false, voices: true, subtitles: true, texts: true, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
+        Self { any_hour: false, voices: true, subtitles: true, texts: true, camera: true, raids: true, limp: true, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
     }
 }
 
@@ -159,6 +176,8 @@ enum Page {
     Records,
     Cast,
     Next,
+    /// The card is won, and somebody else wants a go.
+    Late,
     /// No question: whatever comes next on the full card.
     Card,
     /// Bets on the two in the cage, taken by Crane.
@@ -202,6 +221,8 @@ enum Mode {
     Ready { t: f32 },
     Fight,
     After { t: f32, next: Option<Page> },
+    /// The police are here and everybody runs.
+    Raid { t: f32 },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -271,7 +292,9 @@ pub struct Show {
     pin_wait: f32,
     ready: Option<V3>,
     search: Option<Search>,
-    blips: [Option<u32>; PLACES.len()],
+    /// The measured places, and behind them the grounds of the player.
+    places: Vec<&'static Place>,
+    blips: Vec<Option<u32>>,
     pins_told: usize,
     slow: f32,
     pay_wait: f32,
@@ -325,7 +348,40 @@ pub struct Show {
     letter: Option<(Why, f32)>,
     /// Who he wrote about: they are there tonight.
     promised: Option<usize>,
+    ground_asked: (bool, bool),
+    /// Minutes until ten, while the player waits for it.
+    waiting: Option<i32>,
+    /// Who walks badly because of us, how much, and seconds until it is looked at again.
+    limping: Option<(crate::game::Handle, f32)>,
+    limp_check: f32,
+    /// Which fight after a full card this is, from 1.
+    extra: u32,
+    /// Won since the cages opened: what the police would take.
+    tonight: i64,
+    /// Seconds of the bout until the police come.
+    raid: Option<f32>,
+    /// On the run from them: what is at stake, how long already, and how long without a star.
+    flight: Option<(i64, f32, f32)>,
+    /// The police were here: nothing more tonight.
+    stormed: bool,
+    /// Seconds until the crowd shouts again.
+    hoarse: f32,
+    /// The model of the body that is played.
+    hero: String,
 }
+
+/// A place of the player's own, in the shape of the others. There are at most a handful of them in a session.
+fn ground(i: usize, at: V3, door: f32) -> &'static Place {
+    const NAMES: [&str; MOST_GROUNDS] = ["Your Ground", "Your Ground 2", "Your Ground 3", "Your Ground 4", "Your Ground 5", "Your Ground 6"];
+    let a = door + 0.75;
+    let host = [at[0] + 6.4 * a.cos(), at[1] + 6.4 * a.sin(), at[2]];
+    Box::leak(Box::new(Place { name: NAMES[i.min(MOST_GROUNDS - 1)], line: "Your ground. Our rules.", at, crowd: 20, door, host: (host, crate::logic::ring::heading(host, [at[0] + 9.0 * door.cos(), at[1] + 9.0 * door.sin(), at[2]])), things: &[] }))
+}
+
+/// What the crowd shouts. Only to be read: there are no voices for it.
+pub const DULL: [&str; 5] = ["We paid for this?", "One of you hit the other one!", "My grandmother moves more!", "Are you two dating?", "Wake me when it starts!"];
+pub const WOW: [&str; 5] = ["Oh, that one landed!", "I heard that from here!", "More of that!", "Somebody find the tooth!", "That is going to swell!"];
+pub const WORRIED: [&str; 4] = ["Get your arms up!", "Get off the fence!", "Breathe! Then hit back!", "Do not go down now!"];
 
 impl Show {
     pub fn new(game: Game, sound: Arc<Sound>, dir: PathBuf, seed: u64) -> Self {
@@ -334,6 +390,7 @@ impl Show {
             "save: {how:?}, {} wins, {} losses, rung {}, moves known {}/{}",
             career.wins, career.losses, career.tier, career.moves.len(), career.player_moves.len()
         )];
+        let places = PLACES.iter().chain(career.grounds.iter().enumerate().map(|(i, g)| ground(i, g.at, g.door))).collect();
         let mut dirty = false;
         if career.open_bet > 0 {
             log.push(format!("the game was closed during a bout, {} go back", career.open_bet));
@@ -347,8 +404,8 @@ impl Show {
         Self {
             game, career, hud: Hud::default(), log, last_end: None, stage: Stage::new(seed ^ 0x51), sound, dir, talk: Talk::new(seed ^ 0x77),
             rng: Rng::new(seed), mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
-            shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: [None; PLACES.len()], pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
-            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; 2], cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None,
+            shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: Vec::new(), places, pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
+            banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; 2], cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(),
         }
     }
 
@@ -458,6 +515,7 @@ impl Show {
     pub fn tick(&mut self, dt: f32, input: &Input, set: &Settings) {
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
         self.asked = (self.asked.0 | input.bring, self.asked.1 | input.stop);
+        self.ground_asked = (self.ground_asked.0 | input.keep, self.ground_asked.1 | input.forget);
         let held = !self.closed && self.game.paused();
         if held != self.held {
             self.held = held;
@@ -475,11 +533,13 @@ impl Show {
             self.asked = (false, false);
             // Another save, another evening.
             (self.clock, self.letter, self.promised) = ((None, 0.0), None, None);
+            (self.waiting, self.flight, self.tonight, self.limping, self.limp_check, self.stormed) = (None, None, 0, None, 0.0, false);
         }
         // No clock, no word, no order while the game stands still.
         if held {
             return;
         }
+        self.runs(dt);
         if !self.closed && !self.stage.up() && !self.seen(dt) {
             // What still has to go goes, everything else waits. A wallet filled now could belong to the save that leaves.
             self.stage.sweep(&mut self.game, dt);
@@ -493,8 +553,9 @@ impl Show {
             self.slow = 0.0;
             return;
         }
-        let input = &Input { presses: input.presses.clone(), bring: self.asked.0, stop: self.asked.1 };
+        let input = &Input { presses: input.presses.clone(), bring: self.asked.0, stop: self.asked.1, keep: self.ground_asked.0, forget: self.ground_asked.1 };
         self.asked = (false, false);
+        self.ground_asked = (false, false);
         self.time += dt as f64;
         self.set = *set;
         self.talk.fighters_on = set.voices;
@@ -522,8 +583,10 @@ impl Show {
         if self.closed {
             return;
         }
+        self.grounds(input);
         self.pins(dt);
         self.post(dt);
+        self.body(dt);
         if self.stage.up() {
             self.evening(dt, input);
         } else {
@@ -630,12 +693,23 @@ impl Show {
             if let Some(now) = self.game.hour() {
                 let open = |h: i32| !(6..22).contains(&h);
                 let before = self.clock.0.replace(now);
+                if self.waiting.is_none() && before.is_some_and(|b| slept(b, now)) && self.career.sleep() {
+                    self.log.push("slept: nothing hurts any more".into());
+                    self.note(t("You slept it off."), 4.0);
+                    self.dirty = true;
+                }
                 if before.is_some_and(|b| !open(b)) && open(now) {
                     self.promised = None;
+                    self.tonight = 0;
                     self.letter = self.career.opening().map(|why| (why, 4.0 + 12.0 * self.rng.unit()));
                     self.dirty = true;
                 } else if !open(now) {
-                    (self.promised, self.letter) = (None, None);
+                    (self.promised, self.letter, self.stormed) = (None, None, false);
+                    if let Some(s) = self.career.night_over() {
+                        self.career.season_news = true;
+                        self.log.push(format!("season {} is over: {}-{}, {} earned", s.number, s.wins, s.losses, s.earned));
+                    }
+                    self.dirty |= before.is_some_and(open);
                 } else if (2..6).contains(&now) && self.letter.take().is_some() {
                     self.log.push("Crane does not write any more tonight".into());
                 }
@@ -668,9 +742,13 @@ impl Show {
 
     /// Whoever is named in it is kept for the player until the morning.
     fn words(&mut self, why: &Why, at: V3) -> String {
-        let near = PLACES.iter().min_by(|a, b| flat(a.at, at).total_cmp(&flat(b.at, at))).map_or("", |p| p.name);
+        let near = self.places.iter().min_by(|a, b| flat(a.at, at).total_cmp(&flat(b.at, at))).map_or("", |p| p.name);
         if *why == Why::First {
             return tr!("Crane here. I put on cage fights, every night from 22:00 to 6:00. The fists on your map are mine. {1} is closest.", near);
+        }
+        if *why == Why::Season && let Some(s) = self.career.last_season.clone() {
+            self.career.season_news = false;
+            return tr!("Season {1} is done: {2} won, {3} lost, ${4} made. A new one starts tonight. {5} is closest.", s.number, s.wins, s.losses, s.earned.max(0), near);
         }
         let who = match why {
             Why::Grudge(id) => fighters().iter().position(|f| f.id == *id),
@@ -693,6 +771,243 @@ impl Show {
         self.promised.unwrap_or_else(|| self.opponent(&[]))
     }
 
+    // --- the player's body ---
+
+    /// Which of the two heroes this is: each has injuries of their own.
+    fn me(&self) -> String {
+        self.hero.clone()
+    }
+
+    /// Limps when hurt, and walks as usual in a bout, in a car, and as soon as it is over.
+    fn body(&mut self, dt: f32) {
+        self.limp_check -= dt;
+        if self.limp_check > 0.0 {
+            return;
+        }
+        self.limp_check = 2.0;
+        let Some(h) = self.game.player() else { return };
+        self.hero = format!("{:016X}", self.game.model(h));
+        let busy = self.stage.boxing() || matches!(self.mode, Mode::WalkIn { .. } | Mode::Intro { .. } | Mode::Ready { .. } | Mode::Fight) && self.with_player();
+        let how = [0.0, 0.5, 1.0][self.career.injury(&self.me()) as usize];
+        let how = if !self.set.limp || busy || self.game.in_vehicle(h) || self.game.on_mission() { 0.0 } else { how };
+        match self.limping {
+            // Somebody else is played now: the other one walks as usual again.
+            Some((old, _)) if old != h => {
+                if self.game.exists(old) {
+                    self.game.limp(old, 0.0);
+                }
+                self.limping = None;
+                self.limp_check = 0.0;
+            }
+            Some((_, was)) if how == 0.0 || was != how => {
+                self.game.limp(h, how);
+                self.limping = (how > 0.0).then_some((h, how));
+            }
+            None if how > 0.0 => {
+                self.game.limp(h, how);
+                self.limping = Some((h, how));
+                self.log.push(format!("walks badly, {how}"));
+            }
+            _ => {}
+        }
+    }
+
+    fn at_doctor(&mut self, h: crate::game::Handle, at: V3) -> bool {
+        if self.career.injury(&self.me()) == 0 || self.running() || self.game.in_vehicle(h) {
+            return false;
+        }
+        let Some(doc) = self.stage.doctor(&mut self.game) else { return false };
+        let crane = self.stage.crane(&mut self.game).map_or(f32::MAX, |c| flat(c, at));
+        flat(doc, at) < 2.2 && flat(doc, at) < crane
+    }
+
+    fn treat(&mut self) {
+        let fee = self.career.doctor_fee(&self.me());
+        let Some(before) = self.game.cash() else {
+            self.note(t("Your wallet is out of reach right now."), 4.0);
+            return;
+        };
+        if before < fee {
+            self.note(tr!("Not enough cash. You carry ${1}.", before), 4.0);
+            return;
+        }
+        let after = self.game.move_cash(-fee).or_else(|| self.game.cash());
+        if after.is_none_or(|a| a > before - fee) {
+            self.log.push(format!("the doctor's {fee} were not taken ({before} -> {after:?})"));
+            return;
+        }
+        let me = self.me();
+        self.career.patch_up(&me);
+        self.career.sore = 0.0;
+        self.career.earned -= fee;
+        self.limp_check = 0.0;
+        self.log.push(format!("patched up for {fee}"));
+        self.note(t("Good as new. Try to duck next time."), 4.0);
+        self.save();
+    }
+
+    // --- waiting for the night ---
+
+    /// The clock runs until ten, in a few seconds. Any trouble stops it where it is.
+    fn wait(&mut self, dt: f32) -> bool {
+        let Some(left) = self.waiting else { return false };
+        let stop = match self.game.player() {
+            Some(h) => self.game.dead(h) || self.game.wanted(h) > 0 || self.game.on_mission() || self.game.in_vehicle(h),
+            None => true,
+        };
+        if stop || left <= 0 || self.game.hour().is_none_or(|h| !(6..22).contains(&h)) {
+            self.waiting = None;
+            self.slow = 0.0;
+            return false;
+        }
+        // A whole day in six seconds.
+        let step = ((240.0 * dt) as i32).clamp(1, 20).min(left.max(1));
+        self.game.later(step);
+        self.waiting = Some(left - step);
+        self.hud.prompt = None;
+        self.hud.wants = Wants::Nothing;
+        true
+    }
+
+    // --- grounds of the player's own ---
+
+    fn grounds(&mut self, input: &Input) {
+        if input.keep {
+            let ring = self.stage.ring.filter(|_| self.stage.up() && self.venue.is_none());
+            let text = match ring {
+                None => t("Bring the cage somewhere first, then keep it there."),
+                Some(r) if self.places.iter().any(|p| flat(p.at, r.centre) < 60.0) => t("There is a cage here already."),
+                Some(r) => {
+                    if self.career.add_ground(r.centre, r.door) {
+                        let place = ground(self.career.grounds.len() - 1, r.centre, r.door);
+                        self.places.push(place);
+                        self.pin_wait = 0.0;
+                        self.log.push(format!("kept as {}: {:?}", place.name, r.centre));
+                        self.save();
+                        t("This one stays on your map.")
+                    } else {
+                        t("You have enough cages. Give one up first.")
+                    }
+                }
+            };
+            self.note(text, 5.0);
+        }
+        if input.forget {
+            let at = self.game.player().and_then(|h| self.game.position(h));
+            let near = at.and_then(|at| (PLACES.len()..self.places.len()).min_by(|a, b| flat(self.places[*a].at, at).total_cmp(&flat(self.places[*b].at, at))));
+            let Some(i) = near else {
+                self.note(t("You have no cage of your own."), 4.0);
+                return;
+            };
+            if self.stage.up() {
+                self.finish("a ground is given up");
+            }
+            self.log.push(format!("given up: {}", self.places[i].name));
+            self.career.grounds.remove(i - PLACES.len());
+            self.places.truncate(PLACES.len());
+            self.places.extend(self.career.grounds.iter().enumerate().map(|(i, g)| ground(i, g.at, g.door)));
+            // The names move up: all of their pins are made anew.
+            for id in self.blips.drain(PLACES.len().min(self.blips.len())..).flatten() {
+                self.game.remove_blip(id);
+            }
+            self.pin_wait = 0.0;
+            self.note(t("Gone from your map."), 4.0);
+            self.save();
+        }
+    }
+
+    // --- the crowd shouts ---
+
+    fn shout(&mut self, what: &[&'static str]) {
+        if self.hoarse > 0.0 || self.talk.busy() || !self.set.subtitles || !self.heard() {
+            return;
+        }
+        self.hoarse = 9.0;
+        let text = t(what[self.rng.below(what.len())]);
+        let text = format!("{}: {text}", t("Crowd"));
+        self.game.subtitle(&text, 2.5);
+    }
+
+    // --- the police ---
+
+    #[cfg(test)]
+    pub fn raid_in(&mut self, seconds: f32, won: i64) {
+        (self.raid, self.tonight) = (Some(seconds), won);
+    }
+
+    fn police(&mut self) {
+        self.raid = None;
+        self.career.calm_nights = 0;
+        self.log.push(format!("the police come, {} won tonight", self.tonight));
+        if let Some(b) = self.bout.as_mut() {
+            b.stop("the police");
+            self.last_end = b.over();
+        }
+        self.sum_up();
+        self.refund();
+        let hush = self.talk.clear();
+        self.say(Some(hush));
+        self.stage.scatter(&mut self.game);
+        self.bout = None;
+        self.card = None;
+        self.night = None;
+        self.extra = 0;
+        self.hud = Hud::default();
+        self.banner(t("Police!"), t("Everybody out. Do not get caught."), 5.0);
+        if let Some(h) = self.game.player() {
+            self.game.set_wanted(h, 2);
+        }
+        self.flight = Some((self.tonight, 0.0, 0.0));
+        self.mode = Mode::Raid { t: 0.0 };
+        self.save();
+    }
+
+    /// The cage stands while everybody runs, then it is taken down. Nothing more here tonight.
+    fn raided(&mut self, t: f32, dt: f32) {
+        self.mode = Mode::Raid { t };
+        self.stage.hold(&mut self.game, dt);
+        let at = self.game.player().and_then(|h| self.game.position(h));
+        let far = at.zip(self.stage.ring).is_none_or(|(p, r)| flat(p, r.centre) > 60.0);
+        if t > 40.0 || far && t > 6.0 {
+            self.finish("the police were here");
+            self.stormed = true;
+        }
+    }
+
+    /// Runs on after the cage is gone, until the player is rid of them or caught. Looked at even when the screen is dark.
+    fn runs(&mut self, dt: f32) {
+        let Some((sum, age, clear)) = self.flight else { return };
+        let Some(h) = self.game.player() else { return };
+        let stars = self.game.wanted(h);
+        let caught = self.game.dead(h) || self.game.faded() && stars > 0;
+        let clear = if stars == 0 { clear + dt } else { 0.0 };
+        self.flight = Some((sum, age + dt, clear));
+        if caught {
+            self.flight = None;
+            let take = sum.min(self.game.cash().unwrap_or(0)).clamp(0, 100_000);
+            if take > 0 {
+                self.game.move_cash(-take);
+                self.career.earned -= take;
+            }
+            self.tonight = 0;
+            self.dirty = true;
+            self.log.push(format!("caught: {take} of {sum} are gone"));
+            if take > 0 {
+                self.letter_now(tr!("They got you. ${1} from tonight, gone. Keep your head down for a while.", take));
+            }
+        } else if clear > 3.0 && age > 8.0 || age > 900.0 {
+            self.flight = None;
+            self.log.push(format!("got away with {sum}"));
+            self.letter_now(t("You got out. Good. They will lose interest, they always do. See you tomorrow night.").to_owned());
+        }
+    }
+
+    fn letter_now(&mut self, text: String) {
+        if !self.game.text_message("Crane", &text, 8.0) {
+            self.note(format!("Crane: {text}"), 8.0);
+        }
+    }
+
     // --- nobody fights yet ---
 
     /// The pins are always on the map, whatever the hour: a place nobody can see looks broken. They belong to the script
@@ -703,7 +1018,8 @@ impl Show {
             return;
         }
         self.pin_wait = 1.0;
-        for (place, pin) in PLACES.iter().zip(&mut self.blips) {
+        self.blips.resize(self.places.len(), None);
+        for (place, pin) in self.places.iter().zip(&mut self.blips) {
             if pin.is_some_and(|id| !self.game.blip_there(id)) {
                 *pin = None;
             }
@@ -715,7 +1031,7 @@ impl Show {
         let pins = self.blips.iter().flatten().count();
         if pins != self.pins_told {
             self.pins_told = pins;
-            self.log.push(format!("{pins} of {} cages are on the map. {}", PLACES.len(), self.commands()));
+            self.log.push(format!("{pins} of {} cages are on the map. {}", self.places.len(), self.commands()));
         }
     }
 
@@ -736,8 +1052,12 @@ impl Show {
             self.bring();
             return;
         }
+        if self.wait(dt) {
+            return;
+        }
+        let asks = self.hud.wants == Wants::Use && input.presses.contains(&Press::Use);
         self.slow -= dt;
-        if self.slow > 0.0 {
+        if self.slow > 0.0 && !asks {
             return;
         }
         self.slow = 0.25;
@@ -745,20 +1065,31 @@ impl Show {
         self.hud.wants = Wants::Nothing;
         let Some(h) = self.game.player() else { return };
         let Some(at) = self.game.position(h) else { return };
-        let near = PLACES.iter().position(|p| flat(p.at, at) < RAISE_AT && (p.at[2] - at[2]).abs() < 60.0);
+        let near = self.places.iter().position(|p| flat(p.at, at) < RAISE_AT && (p.at[2] - at[2]).abs() < 60.0);
         let Some(i) = near else {
             self.shut = false;
             // Parts asked for on the way to a place that was not reached.
             self.stage.strike_down(&mut self.game);
             return;
         };
-        let place = &PLACES[i];
+        let place = self.places[i];
         let trouble = self.game.dead(h) || self.game.faded() || self.game.on_mission();
         if self.shut || trouble || !self.open_now() {
             if flat(place.at, at) < 30.0 && !self.shut
                 && let Some(why) = self.not_now(h)
             {
                 self.hud.prompt = Some((place.name.into(), why.into()));
+                // Where Crane will stand somebody can wait for him.
+                if flat(place.host.0, at) < TALK_AT && !trouble && self.game.hour().is_some_and(|h| (6..22).contains(&h)) && !self.game.in_vehicle(h) && self.game.wanted(h) == 0 {
+                    self.hud.prompt = Some((place.name.into(), t("Wait until 22:00").into()));
+                    self.hud.wants = Wants::Use;
+                    if input.presses.contains(&Press::Use)
+                        && let Some(hour) = self.game.hour()
+                    {
+                        self.log.push(format!("waits from {hour}:00 until ten"));
+                        self.waiting = Some((22 - hour) * 60);
+                    }
+                }
             }
             return;
         }
@@ -866,7 +1197,16 @@ impl Show {
         if self.ringside.is_some() {
             return;
         }
-        let name = self.venue.map_or("Cage Nights", |i| PLACES[i].name);
+        let name = self.venue.map_or("Cage Nights", |i| self.places[i].name);
+        if self.at_doctor(h, at) {
+            let fee = self.career.doctor_fee(&self.me());
+            self.hud.prompt = Some((t("Doctor").into(), tr!("Get patched up   ${1}", fee)));
+            self.hud.wants = Wants::Use;
+            if use_it {
+                self.treat();
+            }
+            return;
+        }
         let near = self.by_crane(at);
         if let Some(why) = self.not_now(h) {
             if near {
@@ -927,12 +1267,12 @@ impl Show {
 
     #[cfg(test)]
     pub fn crane_spot(&self) -> Option<crate::logic::ring::V3> {
-        self.venue.map(|i| PLACES[i].host.0)
+        self.venue.map(|i| self.places[i].host.0)
     }
 
     /// Close enough to Crane for a word. Wherever there is no Crane, the cage itself is the place.
     fn by_crane(&mut self, at: crate::logic::ring::V3) -> bool {
-        match (self.stage.crane(&mut self.game).or(self.venue.map(|i| PLACES[i].host.0)), self.stage.ring) {
+        match (self.stage.crane(&mut self.game).or(self.venue.map(|i| self.places[i].host.0)), self.stage.ring) {
             (Some(c), _) => flat(c, at) < TALK_AT && (c[2] - at[2]).abs() < 2.5,
             (None, Some(ring)) => flat(ring.centre, at) < ring.inner + 6.5,
             _ => false,
@@ -1161,9 +1501,9 @@ impl Show {
         if !std::mem::replace(&mut self.greeted, true) {
             self.career.nights += 1;
             self.dirty = true;
-            let place = self.venue.map_or("wherever you want it", |i| PLACES[i].name);
+            let place = self.venue.map_or("wherever you want it", |i| self.places[i].name);
             self.log.push(format!("evening {} at {place}, {:?}", self.career.nights, self.stage.ring));
-            self.banner(self.venue.map_or("Cage Nights", |i| PLACES[i].name), self.venue.map_or(t("Your ground. Our rules."), |i| t(PLACES[i].line)), 4.0);
+            self.banner(self.venue.map_or("Cage Nights", |i| self.places[i].name), self.venue.map_or(t("Your ground. Our rules."), |i| t(self.places[i].line)), 4.0);
             self.talk.clear();
             self.announce("welcome");
         }
@@ -1171,7 +1511,7 @@ impl Show {
 
     /// From ten at night to six in the morning.
     fn open_now(&mut self) -> bool {
-        self.set.any_hour || self.game.hour().is_some_and(|h| !(6..22).contains(&h))
+        !self.stormed && (self.set.any_hour || self.game.hour().is_some_and(|h| !(6..22).contains(&h)))
     }
 
     /// Whether the player sees the world, and has for a moment.
@@ -1189,7 +1529,7 @@ impl Show {
             Some(t("Not now."))
         } else if !self.open_now() {
             // Before anything the player could do something about: leaving the car would not open the place.
-            Some(t("Closed. Fights from 22:00 to 6:00."))
+            Some(if self.stormed { t("The police were here. Nothing more tonight.") } else { t("Closed. Fights from 22:00 to 6:00.") })
         } else if self.game.in_vehicle(h) {
             Some(t("Get out of the vehicle first."))
         } else if self.game.wanted(h) > 0 {
@@ -1278,6 +1618,7 @@ impl Show {
     fn show(&mut self, page: Page) {
         if page == Page::Main {
             self.night = None;
+            self.extra = 0;
         }
         self.pick = 0;
         self.menu_for = 0.0;
@@ -1313,6 +1654,10 @@ impl Show {
     fn evening(&mut self, dt: f32, input: &Input) {
         if self.mode == Mode::Open || self.side {
             self.standing(dt, input);
+            return;
+        }
+        if let Mode::Raid { t } = self.mode {
+            self.raided(t + dt, dt);
             return;
         }
         self.away = 0.0;
@@ -1351,7 +1696,7 @@ impl Show {
             }
         }
         match self.mode.clone() {
-            Mode::Idle | Mode::Open => self.finish("nothing left to do"),
+            Mode::Idle | Mode::Open | Mode::Raid { .. } => self.finish("nothing left to do"),
             // A bout or a gauntlet that runs is finished, but nothing new starts after six.
             Mode::Menu(page) if page != Page::Next && !self.open_now() => {
                 self.finish("closing time");
@@ -1459,6 +1804,8 @@ impl Show {
         self.bout = None;
         self.card = None;
         self.night = None;
+        self.extra = 0;
+        self.raid = None;
         self.run = Run::default();
     }
 
@@ -1490,6 +1837,9 @@ impl Show {
     /// The mod is being switched off.
     pub fn close(&mut self) {
         self.closed = true;
+        if let Some((h, _)) = self.limping.take() {
+            self.game.limp(h, 0.0);
+        }
         self.finish("the mod was switched off");
         for id in &mut self.blips {
             if let Some(id) = id.take() {
@@ -1500,7 +1850,9 @@ impl Show {
     }
 
     fn items(&mut self, page: &Page) -> MenuView {
+        let me = self.me();
         let c = &self.career;
+        let injury = c.injury(&me);
         let rung = if c.champion { t("Champion") } else { t(TIERS[c.tier.min(4) as usize]) };
         let row = |a: &str, b: String| (a.to_owned(), b);
         let stakes = |pay: &dyn Fn(i64) -> String| STAKES.iter().map(|s| (
@@ -1510,17 +1862,24 @@ impl Show {
         let f = fighters();
         match page {
             Page::Main => MenuView {
-                title: self.venue.map_or("Cage Nights", |i| PLACES[i].name).into(),
+                title: self.venue.map_or("Cage Nights", |i| self.places[i].name).into(),
                 sub: tr!("{1}   {2}-{3}-{4}   streak {5}", rung, c.wins, c.losses, c.draws, c.streak),
-                items: vec![
-                    row(t("Fight Night"), tr!("purse ${1}", c.purse())),
-                    row(t("Survival"), tr!("{1} rounds of three   best {2}", SURVIVAL_ROUNDS, c.survival_best)),
-                    row(t("Survival Hardcore"), tr!("no last round   best {1}", c.hardcore_best)),
-                    row(t("Bet on a fight"), t("two strangers, your money").into()),
-                    row(t("Full card"), t("two fights, then you").into()),
-                    row(t("Records"), String::new()),
-                    row(t("Leave"), String::new()),
-                ],
+                items: [
+                    Some(row(t("Fight Night"), tr!("purse ${1}", c.purse()))),
+                    Some(row(t("Survival"), tr!("{1} rounds of three   best {2}", SURVIVAL_ROUNDS, c.survival_best))),
+                    Some(row(t("Survival Hardcore"), tr!("no last round   best {1}", c.hardcore_best))),
+                    Some(row(t("Bet on a fight"), t("two strangers, your money").into())),
+                    Some(row(t("Full card"), t("two fights, then you").into())),
+                    Some(row(t("Records"), String::new())),
+                    (injury > 0).then(|| row(t("Doctor"), tr!("you are hurt   ${1}", c.doctor_fee(&me)))),
+                    Some(row(t("Leave"), String::new())),
+                ].into_iter().flatten().collect(),
+                ..MenuView::default()
+            },
+            Page::Late => MenuView {
+                title: t("They want more").into(),
+                sub: tr!("Fight {1} of {2} after the card. Half the purse, no bets.", self.extra + 1, AFTER_HOURS),
+                items: vec![row(t("One more"), format!("${}", c.purse() / 2)), row(t("Enough for tonight"), String::new())],
                 ..MenuView::default()
             },
             Page::Stake => {
@@ -1533,7 +1892,8 @@ impl Show {
                         let past = if r.beat_player + r.lost_to_player > 0 { tr!("   you {1} : {2} them", r.lost_to_player, r.beat_player) } else { String::new() };
                         let form = c.form(&f[w].id);
                         let hurt = if form.hurt > 0.08 { t("   still hurt") } else { "" };
-                        let sore = if c.sore >= 0.01 { tr!("   you start at {1} %", ((1.0 - c.sore) * 100.0) as u32) } else { String::new() };
+                        let fit = c.fitness(&me);
+                        let sore = if fit < 0.99 { tr!("   you start at {1} %", (fit * 100.0) as u32) } else { String::new() };
                         format!("{}   {}{hurt}{past}{sore}", t(&f[w].tag), form.record())
                     }),
                     items: stakes(&|s| if s == 0 { t("purse only").into() } else { tr!("pays ${1}", (s as f32 * odds) as i64) }),
@@ -1590,7 +1950,7 @@ impl Show {
                 title: t("Records").into(),
                 sub: tr!("{1} nights, {2} by knockout, best streak {3}", c.nights, c.knockouts, c.best_streak),
                 items: {
-                    let mut v = vec![row(t("Rung"), rung.into()), row(t("Earned"), format!("${}", c.earned)), row(t("Title defences"), c.defences.to_string()), row(t("Fighters"), t("who wins, who loses").into())];
+                    let mut v = vec![row(t("Rung"), rung.into()), row(t("Earned"), format!("${}", c.earned)), row(t("Title defences"), c.defences.to_string()), row(&tr!("Season {1}", c.season.number), tr!("night {1} of {2}   {3}-{4}", (c.season.nights + 1).min(SEASON), SEASON, c.season.wins, c.season.losses)), row(t("Fighters"), t("who wins, who loses").into())];
                     let mut known: Vec<_> = f.iter().map(|x| (x, c.rival(&x.id))).filter(|(_, r)| r.beat_player + r.lost_to_player > 0).collect();
                     known.sort_by_key(|(_, r)| std::cmp::Reverse(r.beat_player + r.lost_to_player));
                     v.extend(known.iter().take(5).map(|(x, r)| row(&x.name, tr!("you {1} : {2} them", r.lost_to_player, r.beat_player))));
@@ -1638,7 +1998,7 @@ impl Show {
                 }
                 Press::Back => {
                     match page {
-                        Page::Main => self.left(),
+                        Page::Main | Page::Late => self.left(),
                         Page::Next => self.cash_out(),
                         _ => self.show(Page::Main),
                     }
@@ -1668,8 +2028,20 @@ impl Show {
                 self.next_on_card();
             }
             (Page::Main, 5) => self.show(Page::Records),
-            (Page::Records, 3) => self.show(Page::Cast),
+            (Page::Records, 4) => self.show(Page::Cast),
+            (Page::Main, 6) if self.career.injury(&self.me()) > 0 => {
+                self.treat();
+                self.show(Page::Main);
+            }
             (Page::Main, _) => self.left(),
+            (Page::Late, 0) => {
+                self.extra += 1;
+                let who = self.challenger();
+                self.promised = self.promised.filter(|p| *p != who);
+                self.last_foe = Some(who);
+                self.begin(Card::Main { who, stake: 0, odds: 1.0 });
+            }
+            (Page::Late, _) => self.left(),
             (Page::Stake, n) => {
                 let (Some(who), Some(stake)) = (self.last_foe, STAKES.get(n).copied()) else { return };
                 let odds = self.career.odds(&fighters()[who].id);
@@ -1727,7 +2099,7 @@ impl Show {
     /// What a win in the main event brings tonight.
     fn prize(&self) -> i64 {
         let purse = self.career.purse();
-        if self.night.is_some() { (purse as f32 * FULL_CARD) as i64 } else { purse }
+        if self.night.is_some() { (purse as f32 * FULL_CARD) as i64 } else if self.extra > 0 { purse / 2 } else { purse }
     }
 
     fn side_odds(&self, two: [usize; 2], on: Side) -> f32 {
@@ -1804,7 +2176,7 @@ impl Show {
         self.dirty = true;
         let name = f.looks().iter().find(|l| l.1 == look).map_or("?", |l| l.0);
         self.log.push(format!("{} comes as {name}", f.name));
-        self.stage.call_in(&mut self.game, slot, look);
+        self.stage.call_in(&mut self.game, slot, look, f.hands());
     }
 
     fn begin(&mut self, card: Card) {
@@ -2026,6 +2398,9 @@ impl Show {
         };
         if !spoke && t > 0.6 {
             self.mode = Mode::Intro { t, spoke: true };
+            if self.set.camera && card.with_player() && !matches!(card, Card::Gauntlet { .. }) {
+                self.stage.opening(&mut self.game, Side::B);
+            }
             if let Some(who) = card.slots()[1] {
                 let r = self.career.rival(&fighters()[who].id);
                 // They remember.
@@ -2038,9 +2413,11 @@ impl Show {
                 self.speaks(who, cue);
             }
         }
-        if t < 2.5 || t < 9.0 && self.talk.busy() {
+        let seen = if self.set.camera && card.with_player() && !matches!(card, Card::Gauntlet { .. }) { OPENING + 0.7 } else { 2.5 };
+        if t < seen || t < 9.0 && self.talk.busy() {
             return;
         }
+        self.stage.end_opening(&mut self.game);
         if card.with_player() {
             self.ready(0.0, 0.001);
         } else {
@@ -2075,7 +2452,7 @@ impl Show {
         }
         let a = match a {
             Some(w) => Err(style(w, &self.career)),
-            None => Ok(if matches!(card, Card::Gauntlet { .. }) { self.run.hp } else { PLAYER_HP * (1.0 - self.career.sore) }),
+            None => Ok(if matches!(card, Card::Gauntlet { .. }) { self.run.hp } else { PLAYER_HP * self.career.fitness(&self.me()) }),
         };
         let mut bout = Bout::new(a, foe, rules, seed);
         // Somebody who was beaten up lately does not start fresh.
@@ -2087,6 +2464,9 @@ impl Show {
         self.bout = Some(bout);
         self.log.push(format!("bout seed {seed}, tier {tier}, {:?}", self.names(&card)));
         self.mode = Mode::Fight;
+        // Never on the first nights, never twice in a row, and only where a street leads to the cage.
+        self.raid = (self.set.raids && matches!(card, Card::Main { .. }) && self.venue.is_some() && self.career.nights > 3 && self.career.calm_nights >= QUIET && self.rng.chance(RAID))
+            .then(|| 20.0 + 60.0 * self.rng.unit());
         self.mood = Mood::default();
         self.status = 0.0;
         self.came_back_said = false;
@@ -2122,6 +2502,19 @@ impl Show {
         }
         for e in events {
             self.happened(e, &card);
+        }
+        self.hoarse -= dt;
+        if self.mood.bored() && self.heard() {
+            self.stage.bored(&mut self.game);
+            self.shout(&DULL);
+        }
+        let on = self.bout.as_ref().is_some_and(|b| b.phase == Phase::Fight && b.over().is_none());
+        if let Some(left) = self.raid.as_mut().filter(|_| on) {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.police();
+                return;
+            }
         }
         self.status -= dt;
         if self.status <= 0.0 && let Some(b) = self.bout.as_ref() {
@@ -2288,6 +2681,11 @@ impl Show {
             return;
         }
         let victim = card.slots()[on.i()];
+        if card.with_player() && on == Side::A && left < 0.3 && self.rng.chance(0.3) {
+            self.shout(&WORRIED);
+        } else if hard && !blocked && self.rng.chance(0.2) {
+            self.shout(&WOW);
+        }
         if hard && self.rng.chance(0.3) {
             self.announce("big_hit");
         } else if left < 0.25 && self.rng.chance(0.25) && let Some(w) = victim {
@@ -2372,8 +2770,13 @@ impl Show {
             match &card {
                 Card::Main { who, stake, odds } => {
                     let id = fighters()[*who].id.clone();
-                    let purse = self.prize();
+                    let quick = winner == Some(Side::A) && knockout && self.bout.as_ref().is_some_and(|b| b.round == 1 && b.age < QUICK);
+                    let bonus = if quick { self.prize() / 5 } else { 0 };
+                    let purse = self.prize() + bonus;
+                    // Whoever wins the card can go on, three times at most.
+                    let more = winner == Some(Side::A) && self.extra < AFTER_HOURS && (self.extra > 0 || self.night.is_some());
                     self.night = None;
+                    self.extra = if more { self.extra } else { 0 };
                     let progress = self.career.main_event(&id, winner.map(|w| w == Side::A), knockout);
                     self.career.open_bet = 0;
                     let sum = match winner {
@@ -2383,6 +2786,18 @@ impl Show {
                     };
                     self.career.earned += sum - stake;
                     self.owe(sum);
+                    self.tonight += (sum - stake).max(0);
+                    self.career.season_bout(winner.map(|w| w == Side::A), sum - stake);
+                    self.career.calm_nights = self.career.calm_nights.saturating_add(1).min(99);
+                    if winner == Some(Side::B) && knockout {
+                        let me = self.me();
+                        let n = self.career.injure(&me);
+                        self.limp_check = 0.0;
+                        self.log.push(format!("hurt, step {n}, body {me}"));
+                    }
+                    if more {
+                        next = Some(Page::Late);
+                    }
                     match winner {
                         Some(Side::A) => {
                             // The prize is there without a bet too.
@@ -2404,6 +2819,8 @@ impl Show {
                         Progress::Belt => t("You are the champion.").into(),
                         Progress::Defended => tr!("Defence number {1}", self.career.defences),
                         Progress::LostBelt => t("The belt is gone.").into(),
+                        Progress::Same if bonus > 0 => tr!("Quick work: ${1} of it is extra.", bonus),
+                        Progress::Same if winner == Some(Side::B) && knockout => t("You are hurt. Sleep it off, or see the doctor at the cage.").into(),
                         Progress::Same => String::new(),
                     };
                     if !extra.is_empty() {
@@ -2420,6 +2837,7 @@ impl Show {
                     };
                     self.career.earned += sum - stake;
                     self.owe(sum);
+                    self.tonight += (sum - stake).max(0);
                     if let Some(w) = winner {
                         self.speaks(if w == Side::A { *a } else { *b }, Cue::Win);
                     }

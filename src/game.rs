@@ -827,6 +827,25 @@ impl Game {
         self.call(&c::VISE_SHOW_SUBTITLE, &[raw.as_ptr() as u64, i(ms)]).map(|r| r[0] as u32).filter(|id| *id != 0)
     }
 
+    /// Throws hands like one of the game's heroes.
+    pub fn hands(&mut self, h: Handle, style: &str) {
+        self.call(&c::SET_PED_BRAWLING_STYLE, &[h.0[0], h.0[1], joaat(style) as u64]);
+    }
+
+    /// Walks like somebody who was beaten up, 0 to 1. Zero gives the usual walk back.
+    pub fn limp(&mut self, h: Handle, how: f32) {
+        self.call(&c::SET_PED_LOCO_INJURED, &[h.0[0], h.0[1], (how > 0.0) as u64, f(how.clamp(0.0, 1.0))]);
+    }
+
+    /// Moves the clock on by a few minutes.
+    pub fn later(&mut self, minutes: i32) {
+        self.call(&c::ADD_TO_CLOCK_TIME, &[0, i(minutes.clamp(0, 59)), 0]);
+    }
+
+    pub fn set_wanted(&mut self, player: Handle, stars: i32) {
+        self.call(&c::SET_PLAYER_WANTED_LEVEL, &[player.0[0], player.0[1], i(stars.clamp(0, 5))]);
+    }
+
     /// A text message with the phone's own sound. It is only shown: nothing of it goes into the save of the game.
     pub fn text_message(&mut self, from: &str, text: &str, seconds: f32) -> bool {
         let raw = |s: &str, most: usize| {

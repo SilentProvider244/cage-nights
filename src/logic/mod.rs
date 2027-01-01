@@ -6,4 +6,5 @@ pub mod mood;
 pub mod ring;
 pub mod rng;
 pub mod roster;
+pub mod seasons;
 pub mod talk;

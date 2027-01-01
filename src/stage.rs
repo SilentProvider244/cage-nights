@@ -13,6 +13,10 @@ use std::time::Instant;
 pub const BOARDS: [u64; 4] = [0x9AA1_5794_AA59_AB98, 0x10A4_08AE_1C50_C8B9, 0x736B_F1CE_5C31_8BF4, 0xDA24_A006_72BF_536F];
 /// Crane.
 pub const HOST: u64 = 0x83A3_FD67_BAE4_C21F;
+/// Hospital staff with a second job.
+pub const DOCTORS: [u64; 2] = [0x7462_BBDC_EB2B_8C3B, 0x8EB4_DCF5_D5E5_A2D4];
+/// How long the camera looks at the two before the bell.
+pub const OPENING: f32 = 4.6;
 const LAMP: u64 = 0x890E_6F9B_BC3E_42EC;
 /// The referee, best first.
 pub const REFEREES: [u64; 3] = [0x96D9_2D9F_2D39_D637, 0x0CF7_D6E4_2B58_5A9F, 0xAFC1_AF61_FA61_5800];
@@ -58,6 +62,7 @@ enum What {
     Panel(usize),
     Gate(usize),
     Host,
+    Doctor,
     Referee,
     Prop,
 }
@@ -155,6 +160,8 @@ struct Shot {
     of: Handle,
     angle: f32,
     t: f32,
+    /// Before the bell: the face of the one, then over the shoulder to the other.
+    opening: Option<Handle>,
 }
 
 impl Person {
@@ -242,6 +249,11 @@ pub struct Stage {
     /// On their way out of the cage, and how long already.
     leaving: Vec<(Person, f32)>,
     host: Option<Handle>,
+    doctor: Option<Handle>,
+    /// How the two throw their hands.
+    hands: [Option<&'static str>; 2],
+    /// Everybody runs, for so long already.
+    panic: Option<f32>,
     /// Crane's place, and how long he has been standing there undisturbed.
     post: (V3, f32, f32),
     referee: Option<Handle>,
@@ -320,6 +332,25 @@ fn seen_from(ring: Ring, body: V3, angle: f32) -> (V3, V3) {
     let mut from = hold_in(ring, [body[0] + 2.5 * angle.cos(), body[1] + 2.5 * angle.sin(), body[2]], 0.35);
     from[2] = ring.centre[2] + 0.9;
     (from, [body[0], body[1], ring.centre[2] + 0.3])
+}
+
+/// The picture before the bell: close to the face of the one, then slowly across the cage towards the other.
+fn before_the_bell(ring: Ring, at: V3, me: V3, t: f32) -> (V3, V3) {
+    let to = crate::logic::ring::angle(me[1] - at[1], me[0] - at[0]);
+    let floor = ring.centre[2];
+    let half = OPENING * 0.48;
+    let (from, look) = if t < half {
+        let a = to + 0.45 - 0.16 * t;
+        ([at[0] + 1.55 * a.cos(), at[1] + 1.55 * a.sin(), 0.0], [at[0], at[1], floor + 1.58])
+    } else {
+        // Over the shoulder, a little to the side of it, coming nearer.
+        let (back, aside) = (1.5 - 0.35 * (t - half), 0.55);
+        let p = [at[0] - back * to.cos() - aside * to.sin(), at[1] - back * to.sin() + aside * to.cos(), 0.0];
+        (p, [me[0], me[1], floor + 1.45])
+    };
+    let mut from = hold_in(ring, from, 0.3);
+    from[2] = floor + 1.68;
+    (from, look)
 }
 
 /// One step further on the way somebody has to go. Whoever gets nowhere is helped along.
@@ -425,7 +456,7 @@ fn tend_rise(game: &mut Game, p: &mut Person, dt: f32, full: i32, ring: Ring, pl
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            ring: None, notes: Vec::new(), player: None, fighters: [None; 2], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; 2], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, hands: [None; 2], panic: None, ring: None, notes: Vec::new(), player: None, fighters: [None; 2], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; 2], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -487,12 +518,29 @@ impl Stage {
         self.corners = [door, door + std::f32::consts::PI];
         self.lamps = place.is_some_and(|p| p.things.iter().any(|t| t.0 == LAMP));
         let job = |what, model, at, heading| Job { what, model, at, heading, t: 0.0, asked: false, before: Vec::new(), tries: 0, ticket: None, got: None };
+        let mut doctor_at: Option<V3> = None;
+        self.panic = None;
         if !self.put_fence(game, ring, BOARDS[0]) {
             self.notes.push("no fence board fits, the crowd is the wall".into());
         }
         if let Some(p) = place {
             self.want(game, HOST);
             self.jobs.push_back(job(What::Host, HOST, standing(p.host.0), p.host.1));
+            // The doctor stands two steps from Crane, where nothing else does.
+            let free = |at: V3| flat(at, centre) > POST + 0.9 && p.things.iter().all(|t| flat(t.1, at) > 1.1);
+            let way = ring.at(door, POST + 1.5);
+            for k in 0..8 {
+                let a = p.host.1 + std::f32::consts::FRAC_PI_4 * k as f32;
+                let at = [p.host.0[0] + 2.1 * a.cos(), p.host.0[1] + 2.1 * a.sin(), p.host.0[2]];
+                let Some(z) = game.ground([at[0], at[1], centre[2] + 1.5]).filter(|z| (z - centre[2]).abs() < 1.0) else { continue };
+                if free(at) && flat(at, way) > 1.6 {
+                    let model = DOCTORS[self.rng.below(DOCTORS.len())];
+                    self.want(game, model);
+                    doctor_at = Some(at);
+                    self.jobs.push_back(job(What::Doctor, model, standing([at[0], at[1], z]), p.host.1));
+                    break;
+                }
+            }
         }
         for model in REFEREES {
             if game.request_model(model) {
@@ -510,7 +558,7 @@ impl Stage {
             let mut at = ring.at(a, POST + row + self.rng.unit() * 0.5);
             let Some(z) = game.ground([at[0], at[1], centre[2] + 1.5]).filter(|z| (z - centre[2]).abs() < 1.0) else { continue };
             at[2] = z;
-            if place.is_some_and(|p| flat(p.host.0, at) < 1.0 || p.things.iter().any(|t| flat(t.1, at) < 0.9)) {
+            if doctor_at.is_some_and(|d| flat(d, at) < 1.0) || place.is_some_and(|p| flat(p.host.0, at) < 1.0 || p.things.iter().any(|t| flat(t.1, at) < 0.9)) {
                 continue;
             }
             let model = CROWD[self.rng.below(CROWD.len())];
@@ -638,8 +686,9 @@ impl Stage {
     }
 
     /// Orders a fighter into one of the two corners.
-    pub fn call_in(&mut self, game: &mut Game, slot: usize, model: u64) {
+    pub fn call_in(&mut self, game: &mut Game, slot: usize, model: u64, hands: Option<&'static str>) {
         let Some(ring) = self.ring.filter(|_| slot < 2) else { return };
+        self.hands[slot] = hands;
         self.send_out(game, slot);
         self.want(game, model);
         let you = game.player().and_then(|h| game.position(h));
@@ -778,7 +827,7 @@ impl Stage {
             let found = if j.got.is_some() {
                 j.got
             } else if panel { game.closest_object(j.at, 0.8, j.model) } else { game.closest_ped(j.at, 1.2) };
-            let ours = self.fence.iter().chain(&self.crowd).chain(&self.host).chain(&self.referee).chain(self.fighters.iter().flatten().map(|p| &p.h)).chain(self.leaving.iter().map(|p| &p.0.h));
+            let ours = self.fence.iter().chain(&self.crowd).chain(&self.host).chain(&self.doctor).chain(&self.referee).chain(self.fighters.iter().flatten().map(|p| &p.h)).chain(self.leaving.iter().map(|p| &p.0.h));
             let found = found.filter(|h| !j.before.contains(h) && ours.into_iter().all(|o| o != h) && game.model(*h) == j.model);
             if let Some(h) = found {
                 if panel { game.delete_object(h) } else { game.delete_ped(h) }
@@ -907,7 +956,7 @@ impl Stage {
                 // One missing means the others will be missing as well: do not make the player wait.
                 What::Watcher => self.drop_jobs(|j| j.what == What::Watcher && j.model == job.model),
                 // One gap is no reason to take the rest away.
-                What::Panel(_) | What::Prop | What::Gate(_) | What::Host | What::Referee => {}
+                What::Panel(_) | What::Prop | What::Gate(_) | What::Host | What::Doctor | What::Referee => {}
             }
         }
         failed
@@ -952,6 +1001,13 @@ impl Stage {
                 self.host = Some(h);
                 self.post = (job.at, job.heading, 0.0);
             }
+            What::Doctor => {
+                game.calm(h);
+                game.neutral(h, self.player.map(|p| p.h));
+                game.place(h, job.at, job.heading);
+                game.scenario(h, "stand_armscrossed");
+                self.doctor = Some(h);
+            }
             What::Referee => {
                 game.calm(h);
                 game.neutral(h, self.player.map(|p| p.h));
@@ -966,6 +1022,9 @@ impl Stage {
             }
             What::Fighter(slot) => {
                 game.make_fighter(h);
+                if let Some(style) = self.hands[slot] {
+                    game.hands(h, style);
+                }
                 game.set_max_health(h, TOUGH);
                 game.set_health(h, TOUGH);
                 game.place(h, job.at, job.heading);
@@ -980,6 +1039,10 @@ impl Stage {
                 self.notes.push(format!("fighter {slot} {:016X} is here, health {health}", job.model));
             }
         }
+    }
+
+    pub fn doctor(&self, game: &mut Game) -> Option<V3> {
+        self.doctor.and_then(|h| game.position(h))
     }
 
     /// Where Crane is right now.
@@ -1461,6 +1524,9 @@ impl Stage {
         if self.lit && !self.live && let Some(at) = self.crane(game) {
             game.glow([at[0], at[1], at[2] + 2.3]);
         }
+        if self.panic.is_some() {
+            self.flee(game, dt);
+        }
         self.people(game, dt);
         self.film(game, dt);
         if let (Some(ring), Some(g)) = (self.ring, self.gate.as_mut())
@@ -1557,7 +1623,7 @@ impl Stage {
     /// Crane stands where he stands. Once his feet are on the ground nothing moves him, and whatever does all the same is
     /// put right.
     fn keep_crane(&mut self, game: &mut Game, dt: f32) {
-        let Some(h) = self.host else { return };
+        let Some(h) = self.host.filter(|_| self.panic.is_none()) else { return };
         let (seat, turn, before) = self.post;
         self.post.2 += dt;
         if before < 2.0 && self.post.2 >= 2.0 {
@@ -1757,7 +1823,7 @@ impl Stage {
         let angle = crate::logic::ring::angle(at[1] - ring.centre[1], at[0] - ring.centre[0]) + 2.4;
         let (from, look) = seen_from(ring, at, angle);
         if let Some(cam) = game.camera(from, look, 48.0) {
-            self.shot = Some(Shot { cam, of, angle, t: 0.0 });
+            self.shot = Some(Shot { cam, of, angle, t: 0.0, opening: None });
             game.pace(0.35);
             self.slow = Some((0.0, 2.4, Instant::now()));
         }
@@ -1774,11 +1840,100 @@ impl Stage {
         }
         if let (Some(ring), Some(s)) = (self.ring, self.shot.as_mut()) {
             s.t += dt;
-            if let Some(at) = game.position(s.of) {
-                let (from, look) = seen_from(ring, at, s.angle + s.t * 0.35);
-                game.aim_camera(s.cam, from, look);
+            let (cam, t) = (s.cam, s.t);
+            match (game.position(s.of), s.opening) {
+                (Some(at), None) => {
+                    let (from, look) = seen_from(ring, at, s.angle + s.t * 0.35);
+                    game.aim_camera(cam, from, look);
+                }
+                (Some(at), Some(you)) if t < OPENING => {
+                    let Some(me) = game.position(you) else { return self.end_shot(game) };
+                    let (from, look) = before_the_bell(ring, at, me, t);
+                    game.aim_camera(cam, from, look);
+                }
+                _ => self.end_shot(game),
             }
         }
+    }
+
+    /// The camera shows who is about to box. `side` comes first. False: there is no such picture.
+    pub fn opening(&mut self, game: &mut Game, side: Side) -> bool {
+        let Some(ring) = self.ring else { return false };
+        let (Some(of), Some(you)) = (self.who(side).map(|p| p.h), self.who(side.other()).map(|p| p.h)) else { return false };
+        let (Some(at), Some(me)) = (game.position(of), game.position(you)) else { return false };
+        if flat(at, me) < 1.2 {
+            return false;
+        }
+        self.end_shot(game);
+        let (from, look) = before_the_bell(ring, at, me, 0.0);
+        let Some(cam) = game.camera(from, look, 40.0) else { return false };
+        self.shot = Some(Shot { cam, of, angle: 0.0, t: 0.0, opening: Some(you) });
+        true
+    }
+
+    pub fn end_opening(&mut self, game: &mut Game) {
+        if self.shot.is_some_and(|s| s.opening.is_some()) {
+            self.end_shot(game);
+        }
+    }
+
+    /// Nobody throws anything: the phones go down, arms are crossed.
+    pub fn bored(&mut self, game: &mut Game) {
+        self.wild = 0.0;
+        self.films.clear();
+        for (i, h) in self.crowd.iter().enumerate() {
+            game.scenario(*h, if i % 3 == 0 { ACTS[1] } else { ACTS[0] });
+        }
+    }
+
+    /// The police come: everybody runs, away from the cage and from each other. Nobody comes back tonight.
+    pub fn scatter(&mut self, game: &mut Game) {
+        let Some(ring) = self.ring else { return };
+        self.let_go(game);
+        self.drop_jobs(|_| true);
+        self.swing_gate(true);
+        for slot in 0..2 {
+            self.send_out(game, slot);
+        }
+        (self.wild, self.panic) = (0.0, Some(0.0));
+        self.films.clear();
+        for h in self.runners() {
+            game.stop_tasks(h);
+            game.freeze(h, false);
+        }
+        self.run(game, ring);
+        self.law_back(game);
+    }
+
+    fn runners(&self) -> Vec<Handle> {
+        self.crowd.iter().chain(&self.host).chain(&self.doctor).copied().collect()
+    }
+
+    fn run(&mut self, game: &mut Game, ring: Ring) {
+        for h in self.runners() {
+            let Some(at) = game.position(h) else { continue };
+            let a = crate::logic::ring::angle(at[1] - ring.centre[1], at[0] - ring.centre[0]);
+            let to = ring.at(a, flat(at, ring.centre) + 25.0);
+            game.walk(h, standing(to), 3.0, 12_000);
+        }
+    }
+
+    /// Whoever is far enough away is gone for good.
+    fn flee(&mut self, game: &mut Game, dt: f32) {
+        let (Some(t), Some(ring)) = (self.panic.as_mut(), self.ring) else { return };
+        let before = *t;
+        *t += dt;
+        if (before / 6.0) as u32 != (*t / 6.0) as u32 {
+            self.run(game, ring);
+        }
+        let gone: Vec<Handle> = self.runners().into_iter().filter(|h| game.position(*h).is_none_or(|p| flat(p, ring.centre) > 24.0)).collect();
+        for h in &gone {
+            game.delete_ped(*h);
+            self.removed += 1;
+        }
+        self.crowd.retain(|h| !gone.contains(h));
+        self.host = self.host.filter(|h| !gone.contains(h));
+        self.doctor = self.doctor.filter(|h| !gone.contains(h));
     }
 
     fn normal_pace(&mut self, game: &mut Game) {
@@ -1807,7 +1962,8 @@ impl Stage {
         self.speakers.clear();
         (self.wild, self.lit, self.armed) = (0.0, false, false);
         self.films.clear();
-        for h in self.host.take().into_iter().chain(self.referee.take()).chain(self.crowd.drain(..)) {
+        self.panic = None;
+        for h in self.host.take().into_iter().chain(self.doctor.take()).chain(self.referee.take()).chain(self.crowd.drain(..)) {
             game.delete_ped(h);
             self.removed += 1;
         }

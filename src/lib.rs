@@ -149,6 +149,9 @@ struct Ids {
     voices: Option<ConfigId>,
     subtitles: Option<ConfigId>,
     texts: Option<ConfigId>,
+    camera: Option<ConfigId>,
+    raids: Option<ConfigId>,
+    limp: Option<ConfigId>,
     punch: Option<ConfigId>,
     voice: Option<ConfigId>,
     crowd: Option<ConfigId>,
@@ -204,6 +207,9 @@ impl Shared {
             voices: on(ids.voices, d.voices),
             subtitles: on(ids.subtitles, d.subtitles),
             texts: on(ids.texts, d.texts),
+            camera: on(ids.camera, d.camera),
+            raids: on(ids.raids, d.raids),
+            limp: on(ids.limp, d.limp),
             hurt: ids.punch.map_or(1.0, |i| [0.65, 1.0, 1.35][self.config.get_choice(i).min(2) as usize]),
             levels: sound::Levels {
                 crowd: level(ids.crowd, d.levels.crowd),
@@ -351,6 +357,18 @@ unsafe extern "C" fn bring(_user: usize, _id: ConfigId) {
     }
 }
 
+unsafe extern "C" fn keep(_user: usize, _id: ConfigId) {
+    if let Some(s) = lock(&CURRENT).clone() {
+        lock(&s.input).keep = true;
+    }
+}
+
+unsafe extern "C" fn forget(_user: usize, _id: ConfigId) {
+    if let Some(s) = lock(&CURRENT).clone() {
+        lock(&s.input).forget = true;
+    }
+}
+
 unsafe extern "C" fn stop(_user: usize, _id: ConfigId) {
     if let Some(s) = lock(&CURRENT).clone() {
         lock(&s.input).stop = true;
@@ -405,11 +423,16 @@ impl NativeMod for CageNights {
             voices: c.register_bool("fighter_talk", &own("Fighters talk"), &own("Trash talk during the bout."), true, None, 0),
             subtitles: c.register_bool("subtitles", &own("Subtitles"), &own("Shows what is said."), true, None, 0),
             texts: c.register_bool("texts", &own("Crane writes"), &own("A text message some evenings, when there is something to come for."), true, None, 0),
+            camera: c.register_bool("camera", &own("Camera before the bell"), &own("Shows who you are up against."), true, None, 0),
+            raids: c.register_bool("raids", &own("Police raids"), &own("Now and then they storm a fight. Get away and you keep your winnings."), true, None, 0),
+            limp: c.register_bool("limp", &own("Limp when hurt"), &own("After a knockout, until you sleep or pay the doctor."), true, None, 0),
             voice: level("volume_voices", &own("Voices"), &own("Volume of fighters and announcer."), 100),
             crowd: level("volume_crowd", &own("Crowd"), &own("Volume of the crowd."), 60),
             blows: level("volume_blows", &own("Bell"), &own("Volume of the bell. Punches are the game's own."), 90),
         };
         c.register_button("bring", &own("Bring the cage here"), &own("Puts the cage up where you stand, during opening hours."), bring, 0);
+        c.register_button("keep", &own("Keep this cage here"), &own("The cage you brought here stays on your map, six at most."), keep, 0);
+        c.register_button("forget", &own("Give up a cage of yours"), &own("Takes the nearest of your own off the map."), forget, 0);
         c.register_button("stop", &own("End the evening"), &own("Takes everything down and gives an open bet back."), stop, 0);
         let watched = record::watch(host);
         self.shared.log(if watched { "criminal profile: watched, fights stay out of it" } else { "criminal profile: not reachable, punches count against you" });

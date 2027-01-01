@@ -8,17 +8,27 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 **What.**
 - **Fight Night**: three rounds against somebody from your rung. A purse, a bet on yourself, five rungs, a belt at the top.
-- **Full card**: two bouts of others first, with a bet on each if you like, then you as the main event for one and a half times the purse.
+- **Full card**: two bouts of others first, with a bet on each if you like, then you as the main event for one and a half times the purse. Win it and up to three more want a go, for half the purse each.
 - **Survival** ($100): six rounds, three opponents each. **Survival Hardcore** ($250): no last round. Your damage stays; after every round take the pot or go on.
 - **Bets**: Crane takes them, on two strangers or on yourself. He stands at the cage with his name over his head.
 
 ![Crane's menu](docs/menu.jpg)
 
-**Records.** Every fighter has a record, and every bout in the cage counts for it. Winners get stronger, and the odds follow the records. Whoever was beaten up starts the next bout with less on the bar, you as well: yours is back after five minutes at most.
+**Records.** Every fighter has a record, and every bout in the cage counts for it. Winners get stronger, and the odds follow the records. Whoever was beaten up starts the next bout with less on the bar, you as well: yours is back after five minutes, a knockout takes longer.
 
 **How.** Fight with the game's own fists. Both have a bar: turquoise is you, yellow is the other one. On the floor, hammer **E** to get up before ten. A referee keeps the other one off whoever is down. Hitting somebody on the floor costs a warning, then points, then the fight. Leaving the cage for eight seconds loses it. Weapons do not work in the cage or right around it, and the police stay away while you fight. Hip-hop plays from the game's own radio, metal in Survival.
 
 ![A fight](docs/fight.jpg)
+
+**Hurt.** A knockout leaves you limping, with less on the bar, until you sleep or pay the doctor at the cage. Jason and Lucia each carry their own injuries.
+
+**Seasons.** Seven nights with a fight make a season. Your career stays, the season record starts clean.
+
+**The crowd.** They film hot bouts, shout, and get bored when nobody throws anything. Before the bell the camera shows who you are up against.
+
+**Police.** Now and then they storm a fight. Get away and your winnings of the night stay yours, get caught and they are gone.
+
+**Your own places.** *Bring the cage here*, then *Keep this cage here*: it stays on your map with a pin, six at most. At a closed cage you can wait until 22:00 where Crane will stand.
 
 **Messages.** Some evenings Crane writes when the cages open: a title fight, somebody who beat you, a new rung, or just a good card. Whoever he names is there for you that night. Never two evenings in a row, and *Crane writes* in the settings turns it off. The message is only shown, nothing of it goes into the save of the game.
 

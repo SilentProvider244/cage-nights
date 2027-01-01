@@ -13,6 +13,8 @@ pub enum Why {
     Grudge(String),
     /// The player stands higher than at the last message.
     Rung,
+    /// Seven fight nights are over.
+    Season,
     Card,
 }
 
@@ -33,6 +35,9 @@ impl Career {
         // Still the first message, and nobody came: once more after a while.
         if self.nights == 0 && self.wins + self.losses + self.draws == 0 {
             return (quiet >= 5).then_some(Why::First);
+        }
+        if self.season_news && self.last_season.is_some() && quiet >= 2 {
+            return Some(Why::Season);
         }
         if !self.champion && self.tier > self.told_tier && quiet >= 2 && self.tier < 4 {
             return Some(Why::Rung);

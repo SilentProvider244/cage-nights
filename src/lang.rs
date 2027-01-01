@@ -106,6 +106,7 @@ mod tests {
         all.extend(PLACES.iter().map(|p| p.line.to_owned()));
         all.extend(fighters().iter().map(|f| f.tag.clone()));
         all.insert(crate::show::MORE.into());
+        all.extend(crate::show::DULL.iter().chain(&crate::show::WOW).chain(&crate::show::WORRIED).map(|s| s.to_string()));
         // Handed to `call_off`, which looks them up itself.
         for off in ["Nobody showed up.", "The bout is off.", "You did not step in.", "The cage was not cleared."] {
             assert!(include_str!("show.rs").contains(&format!("\"{off}\"")), "{off}");

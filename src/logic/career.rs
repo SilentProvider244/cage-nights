@@ -1,4 +1,5 @@
 //! What stays: record, rung, rivals, open bets. Written to a temporary file first, with the last good one kept.
+use super::seasons::{Ground, Season};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -93,13 +94,25 @@ pub struct Career {
     pub texts: u32,
     pub quiet_nights: u32,
     pub told_tier: u32,
+    /// How badly hurt each body of the player is, by its model.
+    pub injuries: BTreeMap<String, u32>,
+    pub season: Season,
+    pub last_season: Option<Season>,
+    /// The last season still has to be told.
+    pub season_news: bool,
+    /// The player has boxed tonight.
+    pub fought: bool,
+    /// Places the player picked.
+    pub grounds: Vec<Ground>,
+    /// Fight nights since the police came.
+    pub calm_nights: u32,
 }
 
 impl Default for Career {
     fn default() -> Self {
         Self {
             version: 2, nights: 0, wins: 0, losses: 0, draws: 0, knockouts: 0, streak: 0, best_streak: 0, tier: 0, rung_wins: 0, champion: false,
-            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0,
+            defences: 0, survival_best: 0, hardcore_best: 0, earned: 0, rivals: BTreeMap::new(), cast: BTreeMap::new(), sore: 0.0, open_bet: 0, owed: 0, moves: Vec::new(), player_moves: Vec::new(), seen: Vec::new(), seen_looks: Vec::new(), lazy: Vec::new(), texts: 0, quiet_nights: 99, told_tier: 0, injuries: BTreeMap::new(), season: Season::default(), last_season: None, season_news: false, fought: false, grounds: Vec::new(), calm_nights: 0,
         }
     }
 }
@@ -109,6 +122,7 @@ impl Career {
     fn mended(mut self) -> Self {
         self.tier = self.tier.min(4);
         self.told_tier = self.told_tier.min(4);
+        self.mend_seasons();
         self.rung_wins = self.rung_wins.min(9);
         self.open_bet = self.open_bet.clamp(0, 2500);
         self.owed = self.owed.clamp(0, MAX_PAYOUT);

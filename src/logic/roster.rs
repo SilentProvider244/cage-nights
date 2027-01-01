@@ -101,7 +101,20 @@ pub const WOMEN: [(&str, u64); 24] = [
     ("s_f_x_lc_tattoopatron_00", 0x6D5C_F699_AF0C_DD65),
 ];
 
+/// The two ways to throw hands the game made for its own heroes.
+pub const LIKE_JASON: &str = "BS_JASON";
+pub const LIKE_LUCIA: &str = "BS_LUCIA";
+
 impl Fighter {
+    /// Who boxes like somebody who learned it. Brawlers keep the fists they came with.
+    pub fn hands(&self) -> Option<&'static str> {
+        match self.kind.as_str() {
+            "counter" | "pressure" => Some(LIKE_JASON),
+            "flurry" => Some(LIKE_LUCIA),
+            _ => None,
+        }
+    }
+
     /// Everybody this voice can belong to.
     pub fn looks(&self) -> &'static [(&'static str, u64)] {
         if self.female { &WOMEN } else { &MEN }
