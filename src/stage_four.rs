@@ -169,25 +169,12 @@ impl Stage {
         if game.in_melee(h) { game.combat(h, foe) } else { game.into_melee(h, foe, 0) }
     }
 
-    pub fn strike_at(&mut self, game: &mut Game, i: usize, foe: usize, moves: &[u32]) {
+    pub fn strike_at(&mut self, game: &mut Game, i: usize, foe: usize) {
         let Some((h, foe)) = self.handle_of(game, i).zip(self.handle_of(game, foe)).filter(|_| i > 0) else { return };
-        let calm = self.one_of_four(i).is_some_and(|p| p.calm > 0.0);
-        let certain = !moves.is_empty() && certain_way(self.ways, calm, self.rng.unit());
-        if certain {
-            let start = self.rng.below(moves.len());
-            for k in 0..moves.len().min(5) {
-                if game.strike(h, moves[(start + k) % moves.len()]) {
-                    self.ways[1].0 += 1;
-                    if let Some(p) = self.one_of_four(i) {
-                        (p.ordered, p.fresh, p.sent) = (0.6, true, Some((1, 0.0)));
-                    }
-                    return;
-                }
-            }
-        }
-        let Some(p) = self.one_of_four(i).filter(|p| p.calm <= 0.0) else { return };
-        (p.sent, p.calm) = (Some((0, 0.0)), CALM);
-        game.into_melee(h, foe, 0);
+        let action = SWINGS[self.rng.below(SWINGS.len())];
+        let Some(p) = self.one_of_four(i).filter(|p| p.stun <= 0.0) else { return };
+        game.stop_tasks(h);
+        (p.goes, p.sent, p.calm) = (Some((foe, action, LETS_GO)), Some((0, 0.0)), SWINGING);
         self.ways[0].0 += 1;
     }
 

@@ -471,7 +471,7 @@ impl Backend for Fake {
         #[cfg(feature = "auto")]
         if is(&c::SET_CONTROL_VALUE) { return one(1); }
         #[cfg(feature = "auto")]
-        if [&c::BLOCK_PED_REACTIONS, &c::SET_ENTITY_PROOFS, &c::MELEE_REACTION_FLAG, &c::CLEAR_MELEE_FLAG].iter().any(|x| is(x)) { return one(0); }
+        if [&c::TASK_MELEE, &c::BLOCK_PED_REACTIONS, &c::SET_ENTITY_PROOFS, &c::MELEE_REACTION_FLAG, &c::CLEAR_MELEE_FLAG].iter().any(|x| is(x)) { return one(0); }
         #[cfg(feature = "auto")]
         if is(&c::GET_SELECTED_PED_WEAPON) { return one(if w.gun { 0x78F7_8BAD } else { 0x5595_784F }); }
         #[cfg(feature = "auto")]
@@ -628,8 +628,10 @@ impl Backend for Fake {
             t.task = Task::Fight(foe);
             let at = t.at;
             let near = w.things.get(&foe).is_some_and(|f| flat(f.at, at) < 2.0);
-            if near && !w.pacifist && w.rng.chance(0.8) {
-                let action = w.moves[0];
+            // As measured: told to box on, hardly anybody swings. With a certain blow they do.
+            let asked = unsafe { read::<u32>(a[0], 0x24) };
+            if near && !w.pacifist && w.rng.chance(if asked == 0 { 0.1 } else { 0.85 }) {
+                let action = if asked == 0 { w.moves[0] } else { asked };
                 let t = w.things.get_mut(&id).unwrap();
                 if t.limp <= 0.0 { t.swing = Some((action, 0.8, false)); t.since = 0.0; }
             }

@@ -882,7 +882,8 @@ impl Bout {
         }
         if let Some(t) = c.turn.as_mut() {
             *t += dt;
-            let answered = *t > COVER && c.swing.is_some_and(|w| w.done);
+            // Only a blow that began under the cover counts.
+            let answered = *t > COVER && c.swing.is_some_and(|w| w.done && w.t < *t);
             let coming = c.swing.is_some_and(|w| !w.done);
             if answered || *t > COVER_MOST && !coming {
                 out.push(Event::Turn(s, *t, answered));

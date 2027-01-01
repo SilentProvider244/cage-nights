@@ -790,6 +790,18 @@ impl Game {
         self.call(&c::TASK_PUT_PED_DIRECTLY_INTO_MELEE, &[p]);
     }
 
+    /// The melee task with one certain move.
+    #[cfg(feature = "auto")]
+    pub fn melee_task(&mut self, h: Handle, target: Handle, action: u32) {
+        let mut b = Out::new();
+        b.handle(0, h);
+        b.handle(0x10, target);
+        b.put(0x34, &1.0f32.to_le_bytes());
+        b.put(0x3C, &action.to_le_bytes());
+        let p = b.ptr();
+        self.call(&c::TASK_MELEE, &[p]);
+    }
+
     pub fn combat(&mut self, h: Handle, target: Handle) {
         self.call(&c::TASK_COMBAT_PED, &[h.0[0], h.0[1], target.0[0], target.0[1], 0, 16, 0, 0]);
     }

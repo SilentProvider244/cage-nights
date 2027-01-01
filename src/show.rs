@@ -41,7 +41,6 @@ const TALK_AT: f32 = 3.0;
 const RINGSIDE: f32 = 22.0;
 /// How long somebody has to be in the cage before the bout begins.
 const STEPPED_IN: f32 = 1.2;
-const SEEN_SWING: u32 = 0x8969_9327;
 /// The cage of a place goes up when the player is this near, and down when they are this far.
 const RAISE_AT: f32 = 130.0;
 const GONE_AT: f32 = 200.0;
@@ -2806,27 +2805,7 @@ impl Show {
                 self.log.push(format!("{s:?} covers up for {long:.1} s"));
             }
             Event::Stagger(s, seconds) => self.stage.stagger(s, seconds),
-            Event::Strike(s, _) => {
-                let mut moves = self.career.moves.clone();
-                if moves.is_empty() {
-                    moves.clone_from(&self.career.player_moves);
-                }
-                let idle = self.bout.as_ref().is_some_and(|b| b.age > 10.0 && b.c[s.i()].thrown == 0 || b.c[s.i()].refused >= 2);
-                if self.career.moves.is_empty() && idle {
-                    // Before a fighter counts as unwilling. What works is kept.
-                    if let Some(action) = self.stage.try_unknown(&mut self.game, s) {
-                        self.log.push(format!("the game took the untried action {action:08X}"));
-                        self.career.moves.push(action);
-                        self.dirty = true;
-                        return;
-                    }
-                }
-                if moves.is_empty() {
-                    // A fighter was seen doing this one in the game.
-                    moves.push(SEEN_SWING);
-                }
-                self.stage.strike(&mut self.game, s, &moves);
-            }
+            Event::Strike(s, _) => self.stage.strike(&mut self.game, s),
             Event::Return(s, at_once) => {
                 self.log.push(format!("{} left the ring, back {}", name(s), if at_once { "at once" } else { "on foot" }));
                 self.stage.send_back(&mut self.game, s, at_once);
@@ -3015,16 +2994,7 @@ impl Show {
         let name = |i: usize| who(i).map_or(t("You").to_owned(), |w| fighters()[w].name.clone());
         match e {
             News::Target(i, j) => self.stage.target(&mut self.game, i, j),
-            News::Strike(i, j) => {
-                let mut moves = self.career.moves.clone();
-                if moves.is_empty() {
-                    moves.clone_from(&self.career.player_moves);
-                }
-                if moves.is_empty() {
-                    moves.push(SEEN_SWING);
-                }
-                self.stage.strike_at(&mut self.game, i, j, &moves);
-            }
+            News::Strike(i, j) => self.stage.strike_at(&mut self.game, i, j),
             News::Hit { on, by, took, hard, by_game } => {
                 self.mood.blow(took, hard);
                 if on == 0 {

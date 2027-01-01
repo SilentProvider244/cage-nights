@@ -97,6 +97,8 @@ pub const IS_VEHICLE_ON_ALL_WHEELS: Cmd = Cmd { name: "VEHICLE::IS_VEHICLE_ON_AL
 pub const SUPPRESS_SHADOW: Cmd = Cmd { name: "OBJECT::SET_ENTITY_FLAG_SUPPRESS_SHADOW", hash: 0x022B466821EE9130, cells: 3 };
 pub const SET_LIGHTS_INTENSITY: Cmd = Cmd { name: "GRAPHICS::_SET_LIGHTS_INTENSITY_FOR_ENTITY", hash: 0x53A80D1BF83F0785, cells: 3 };
 #[cfg(feature = "auto")]
+pub const TASK_MELEE: Cmd = Cmd { name: "TASK::TASK_MELEE", hash: 0x4C72E4F5B7D3662F, cells: 1 };
+#[cfg(feature = "auto")]
 pub const BLOCK_PED_REACTIONS: Cmd = Cmd { name: "PED::_SET_BLOCK_PED_REACTIONS", hash: 0xB60F8316E79B116D, cells: 3 };
 #[cfg(feature = "auto")]
 pub const SET_ENTITY_PROOFS: Cmd = Cmd { name: "ENTITY::SET_ENTITY_PROOFS", hash: 0x9076F4470511F663, cells: 4 };
@@ -274,6 +276,8 @@ pub const ALL: &[&Cmd] = &[
     &IS_VEHICLE_ON_ALL_WHEELS,
     &SUPPRESS_SHADOW,
     &SET_LIGHTS_INTENSITY,
+    #[cfg(feature = "auto")]
+    &TASK_MELEE,
     #[cfg(feature = "auto")]
     &BLOCK_PED_REACTIONS,
     #[cfg(feature = "auto")]

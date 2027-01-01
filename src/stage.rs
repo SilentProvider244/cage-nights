@@ -124,6 +124,8 @@ struct Person {
     dead: f32,
     /// Which kind of order was given, and how long ago.
     sent: Option<(usize, f32)>,
+    /// Lets go of everything, and goes at somebody with this blow in a moment.
+    goes: Option<(Handle, u32, f32)>,
     /// Reels from a blow for this long: no order, no swing.
     stun: f32,
     /// Since when a knockout of the game's own is being refused.
@@ -174,7 +176,7 @@ struct Shot {
 
 impl Person {
     fn new(h: Handle, health: i32) -> Self {
-        Self { h, health, mute: 0.3, rest: 0.0, down: 0.0, ordered: 0.0, fresh: false, path: [[0.0; 3]; 3], leg: 3, still: 0.0, was: [0.0; 3], height: f32::NAN, rise: None, flat: 0.0, blow: 0.0, revive: 0.0, dead: 0.0, sent: None, stun: 0.0, turn: 9.0, lying: 0.0, drops: 0, knocked: false, stands: 0.0, reeled: 0.0, firm: 0.0, cut: false, apart: 0.0, closing: false, calm: 0.0 }
+        Self { h, health, mute: 0.3, rest: 0.0, down: 0.0, ordered: 0.0, fresh: false, path: [[0.0; 3]; 3], leg: 3, still: 0.0, was: [0.0; 3], height: f32::NAN, rise: None, flat: 0.0, blow: 0.0, revive: 0.0, dead: 0.0, sent: None, goes: None, stun: 0.0, turn: 9.0, lying: 0.0, drops: 0, knocked: false, stands: 0.0, reeled: 0.0, firm: 0.0, cut: false, apart: 0.0, closing: false, calm: 0.0 }
     }
 
     /// Reels from a blow. Never for long: whoever is hit again and again still gets to box.
@@ -311,6 +313,9 @@ pub struct Stage {
     /// For measuring: height, range and strength of a light where each lamp stands, and of one over the cage.
     #[cfg(feature = "auto")]
     pub try_light: Option<[f32; 5]>,
+    /// For measuring: no order to swing from the bout.
+    #[cfg(feature = "auto")]
+    pub mute: bool,
     /// For measuring: lamps and boards as they were up to 1.6.0.
     #[cfg(feature = "auto")]
     pub try_old: bool,
@@ -540,16 +545,12 @@ struct One {
 /// Seen in the real game: with an order every second and a half a blow came every seven seconds, left alone one in two.
 const CALM: f32 = 3.5;
 
-/// Two kinds of orders to swing: to box on, and one certain swing. Which of them is followed differs from fight to fight,
-/// so both are tried, and then the better one is used. Somebody just sent in is rather left alone than given a bad one.
-fn certain_way([task, one]: [(u32, u32); 2], calm: bool, roll: f32) -> bool {
-    let share = |w: (u32, u32)| w.1 as f32 / w.0.max(1) as f32;
-    if calm {
-        one.0 < 3 || share(one) > 0.3
-    } else {
-        task.0 >= 3 && (one.0 < 3 || share(one) > share(task) || roll < 0.05)
-    }
-}
+/// Blows that were seen to come when one of ours was told to throw them.
+const SWINGS: [u32; 3] = [0x8969_9327, 0xF8AD_0921, 0x9FC9_3ED3];
+/// What they are at has to be over before they follow.
+const LETS_GO: f32 = 0.05;
+/// After an order to swing nothing else is asked of them for so long.
+const SWINGING: f32 = 1.0;
 
 /// The game lets a fighter circle three or four metres away from somebody who only stands there, and may keep it up for a
 /// whole round. Whoever boxes here goes in: walks up, and is set to boxing again within reach. True at the first step.
@@ -617,6 +618,16 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
     let on_purpose = p.down > 0.0 || p.rise.is_some();
     // Only an empty bar puts anybody down. Not in every frame: that made them twitch.
     p.turn += dt;
+    if let Some((foe, action, t)) = p.goes {
+        if p.stun > 0.0 || p.rise.is_some() || !game.exists(foe) {
+            p.goes = None;
+        } else if t <= dt {
+            p.goes = None;
+            game.into_melee(p.h, foe, action);
+        } else {
+            p.goes = Some((foe, action, t - dt));
+        }
+    }
     let falls = cold || limp && (0.1..0.8).contains(&p.turn);
     if (dead || falls && !on_purpose) && !me && p.revive <= 0.0 {
         p.revive = if dead { 0.45 } else { 0.25 };
@@ -728,6 +739,8 @@ impl Stage {
             try_things: None,
             #[cfg(feature = "auto")]
             try_light: None,
+            #[cfg(feature = "auto")]
+            mute: false,
             #[cfg(feature = "auto")]
             try_old: false,
             dim_again: 0.0,
@@ -1643,54 +1656,19 @@ impl Stage {
         self.notes.push(format!("{side:?} slips away from the fence"));
     }
 
-    /// One swing now. Two kinds of orders exist; the one that is followed more often in this game is used more.
-    pub fn strike(&mut self, game: &mut Game, side: Side, moves: &[u32]) {
-        let Some(foe) = self.foe_of(game, side) else { return };
-        if self.who(side).is_none_or(|p| p.stun > 0.0) {
+    /// One swing now. Told to box on without a certain blow, or to throw one while busy with something else, nobody in this
+    /// game follows. They let go of what they are at, and go into it again with the blow.
+    pub fn strike(&mut self, game: &mut Game, side: Side) {
+        #[cfg(feature = "auto")]
+        if self.mute {
             return;
         }
-        let hangs = self.who(side).is_some_and(|p| p.blow > 2.5);
-        // Only a certain swing gets anybody out of a flinch.
-        let flinches = self.who(side).map(|p| p.h).is_some_and(|h| game.melee(h).1);
-        let calm = self.who(side).is_some_and(|p| p.calm > 0.0);
-        let certain = !moves.is_empty() && ((hangs || flinches) && (self.ways[1].0 < 6 || self.ways[1].1 * 8 > self.ways[1].0) || certain_way(self.ways, calm, self.rng.unit()));
-        if certain {
-            let start = self.rng.below(moves.len());
-            for k in 0..moves.len().min(5) {
-                if self.strike_only(game, side, moves[(start + k) % moves.len()]).is_some() {
-                    return;
-                }
-            }
-            self.ways[1].0 += 1;
-        }
-        let Some(p) = self.who(side).filter(|p| p.calm <= 0.0) else { return };
-        (p.sent, p.calm) = (Some((0, 0.0)), CALM);
-        game.into_melee(p.h, foe, 0);
+        let Some(foe) = self.foe_of(game, side) else { return };
+        let action = SWINGS[self.rng.below(SWINGS.len())];
+        let Some(p) = self.who(side).filter(|p| p.stun <= 0.0) else { return };
+        game.stop_tasks(p.h);
+        (p.goes, p.sent, p.calm) = (Some((foe, action, LETS_GO)), Some((0, 0.0)), SWINGING);
         self.ways[0].0 += 1;
-    }
-
-    /// Nothing was learned and nobody swings: tries a few actions from the whole list. Returns the one the game took.
-    pub fn try_unknown(&mut self, game: &mut Game, side: Side) -> Option<u32> {
-        for _ in 0..12 {
-            let i = self.rng.below(STRIKES.len() / 4) * 4;
-            let action = u32::from_le_bytes([STRIKES[i], STRIKES[i + 1], STRIKES[i + 2], STRIKES[i + 3]]);
-            if let Some(a) = self.strike_only(game, side, action) {
-                return Some(a);
-            }
-        }
-        None
-    }
-
-    fn strike_only(&mut self, game: &mut Game, side: Side, action: u32) -> Option<u32> {
-        let p = self.who(side)?;
-        let taken = game.strike(p.h, action);
-        if taken {
-            p.ordered = 0.6;
-            p.fresh = true;
-            p.sent = Some((1, 0.0));
-            self.ways[1].0 += 1;
-        }
-        taken.then_some(action)
     }
 
     pub fn send_back(&mut self, game: &mut Game, side: Side, at_once: bool) {
@@ -2375,7 +2353,7 @@ mod four;
 
 #[cfg(test)]
 mod tests {
-    use super::{certain_way, flat, way_out};
+    use super::{flat, way_out};
     use crate::logic::ring::Ring;
 
     #[test]
@@ -2388,18 +2366,5 @@ mod tests {
             let to = way_out(ring, at, foe).unwrap();
             assert!(ring.inside(to, -0.8) && flat(to, foe) > 1.2 && flat(to, at) > 1.5, "{at:?} {to:?}");
         }
-    }
-
-    /// The numbers are from fights in the real game.
-    #[test]
-    fn the_better_order_is_used() {
-        for ways in [[(10, 6), (28, 0)], [(17, 14), (40, 12)], [(3, 3), (22, 1)]] {
-            assert!(!certain_way(ways, false, 0.5), "{ways:?}");
-        }
-        assert!(certain_way([(30, 1), (62, 16)], false, 0.5));
-        // Both get their chance at first.
-        assert!(!certain_way([(1, 1), (22, 1)], false, 0.5) && certain_way([(3, 1), (0, 0)], false, 0.5));
-        // Just sent in: no order that nobody follows.
-        assert!(!certain_way([(1, 1), (22, 1)], true, 0.5) && certain_way([(1, 1), (10, 5)], true, 0.5));
     }
 }

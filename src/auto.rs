@@ -77,7 +77,7 @@ impl Show {
                 self.auto = a;
             }
         }
-        if matches!(PLAN, Some("compare" | "flinch")) {
+        if matches!(PLAN, Some("compare" | "flinch" | "answer")) {
             // Has to last.
             set.hurt = 0.3;
         }
@@ -412,6 +412,75 @@ impl Show {
         }
     }
 
+    /// Three blows in a row, a moment to get out of the flinch, then one order to hit back. Which one is followed, and how soon?
+    fn auto_answer(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
+        const WAYS: [&str; 10] = [
+            "nichts", "hinein, offen", "hinein, gesehener Schlag", "hinein, gelernter Schlag", "Schlag, gesehen", "Schlag, gelernt", "Aufgabe, offen", "Aufgabe, gesehen", "Aufgabe, gelernt", "abbrechen, dann hinein",
+        ];
+        const SEEN: u32 = 0x8969_9327;
+        const LEARNED: [u32; 4] = [0xF8AD_0921, 0xE257_8F2B, 0x9FC9_3ED3, 0x8D1E_997E];
+        const ROUNDS: usize = 4;
+        let (turn, way) = (a.key / WAYS.len(), (a.key % WAYS.len() + a.key / WAYS.len() * 3) % WAYS.len());
+        if turn >= ROUNDS {
+            return;
+        }
+        self.stage.mute = true;
+        if let Some(b) = self.bout.as_mut() {
+            b.c[0].hp = b.c[0].max;
+            b.c[1].hp = b.c[1].max;
+            b.never_covers();
+        }
+        if a.part == 0.0 && far > 1.5 {
+            if a.step <= 0.0 && let Some(to) = self.game.position(foe) {
+                a.step = 0.6;
+                self.game.walk(me, to, 2.4, 900);
+            }
+            return;
+        }
+        let was = a.part;
+        a.part += dt;
+        let passed = |t: f32| was <= t && a.part > t;
+        if passed(0.0) || passed(0.7) || passed(1.4) {
+            self.game.nick(foe, me, 10);
+        }
+        let (blow, react) = self.game.melee(foe);
+        let learned = LEARNED[turn % 4];
+        if passed(2.1) {
+            // Still in the flinch now? Already on the way with one?
+            (a.turn, a.far, a.near) = (react, blow, 0.0);
+            match way {
+                1 => self.game.into_melee(foe, me, 0),
+                2 => self.game.into_melee(foe, me, SEEN),
+                3 => self.game.into_melee(foe, me, learned),
+                4 => a.walked = self.game.strike(foe, SEEN),
+                5 => a.walked = self.game.strike(foe, learned),
+                6 => self.game.melee_task(foe, me, 0),
+                7 => self.game.melee_task(foe, me, SEEN),
+                8 => self.game.melee_task(foe, me, learned),
+                9 => self.game.stop_tasks(foe),
+                _ => {}
+            }
+        }
+        if way == 9 && passed(2.15) {
+            self.game.into_melee(foe, me, SEEN);
+        }
+        if a.part > 2.13 && blow && a.near == 0.0 {
+            a.near = a.part - 2.1;
+        }
+        if a.part > 4.0 {
+            let (flinched, already, took, after) = (a.turn, a.far, a.walked, a.near);
+            self.test(format!(
+                "Antwort {}: {}, zuckte noch {flinched}, schlug schon {already}, angenommen {took}, Abstand {far:.1}, Runde {turn}",
+                WAYS[way], if after > 0.0 { format!("schlaegt nach {after:.2} s") } else { "nichts".into() }
+            ));
+            (a.part, a.near, a.turn, a.far, a.walked) = (0.0, 0.0, false, false, false);
+            a.key += 1;
+            if a.key == WAYS.len() * ROUNDS {
+                self.test("FERTIG".into());
+            }
+        }
+    }
+
     /// In one and the same fight: thirty seconds without a gun, then one is drawn, the mod puts it away, and it is counted
     /// again, and so on. Only the time within reach counts.
     fn auto_compare(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
@@ -685,6 +754,10 @@ impl Show {
         }
         if what == "flinch" {
             self.auto_flinch(a, me, foe, far, dt);
+            return;
+        }
+        if what == "answer" {
+            self.auto_answer(a, me, foe, far, dt);
             return;
         }
         if what == "compare" {
