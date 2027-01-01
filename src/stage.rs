@@ -1938,18 +1938,22 @@ impl Stage {
             game.no_punch();
         }
         self.arm_check -= dt;
-        if self.arm_check <= 0.0 && let Some(h) = game.player() {
-            self.arm_check = 0.1;
+        // Looked at in every frame, told again ten times a second.
+        if let Some(h) = game.player() {
             let had = std::mem::replace(&mut self.armed, game.armed(h));
             if self.armed {
-                game.bare_hands(h);
+                if !had || self.arm_check <= 0.0 {
+                    self.arm_check = 0.1;
+                    game.bare_hands(h);
+                }
                 if !had {
                     self.stuck_gun = false;
+                    self.notes.push("a weapon at the cage: put away".into());
                 } else if self.armed_for > 2.0 && !std::mem::replace(&mut self.stuck_gun, true) {
                     self.notes.push("the weapon does not go away".into());
                 }
             } else if had {
-                self.notes.push(format!("the weapon is put away, after {:.1} s", self.armed_for));
+                self.notes.push(format!("the hands are empty again, after {:.1} s", self.armed_for));
             }
         }
         self.armed

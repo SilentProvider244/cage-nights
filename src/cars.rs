@@ -115,12 +115,12 @@ impl Cars {
                     let stands = *t > 0.0 || game.on_wheels(*h);
                     if off > 0.7 || !stands {
                         // Better none than one on its roof.
-                        self.notes.push(format!("a car is taken away: {off:.1} m off, on its wheels {stands}"));
+                        self.notes.push(format!("a car stands upright: {stands}, {off:.1} m off: taken away"));
                         game.delete_vehicle(*h);
                         *car = Car::Here(Handle([0, 0]), -1.0, [0.0; 3]);
                     } else if *t <= 0.0 {
                         game.freeze(*h, true);
-                        self.notes.push(format!("a car stands on its wheels, {off:.2} m off, lights on the cage"));
+                        self.notes.push(format!("a car stands upright: true, {off:.2} m off, lights on the cage"));
                     }
                 }
                 Car::Here(..) => {}

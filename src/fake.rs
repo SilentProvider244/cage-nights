@@ -2116,6 +2116,7 @@ fn no_weapon_and_no_police_around_the_cage() {
         r.w.borrow_mut().me().at = ring.at(1.0, d);
         r.run(0.6);
         assert!(!r.w.borrow().gun, "armed {d} m from the middle");
+        assert!(r.show.log.iter().any(|l| l.contains("the hands are empty again")), "{}", r.show.log.join("\n"));
         assert_eq!((r.w.borrow().max_wanted, r.w.borrow().ignored), (0, true), "the police come at {d} m");
     }
     r.w.borrow_mut().me().at = ring.at(1.0, 30.0);
@@ -2980,7 +2981,7 @@ fn no_car_lies_on_its_roof() {
         r.until("the cage", 20.0, |s| s.busy());
         r.run(12.0);
         let log = r.show.log.join("\n");
-        assert!(r.w.borrow().cars.is_empty() && log.contains("a car is taken away") != taken, "{log}");
+        assert!(r.w.borrow().cars.is_empty() && log.contains(": taken away") != taken, "{log}");
         r.w.borrow_mut().me().at[0] += 900.0;
         r.clean("roof");
     }
