@@ -5,7 +5,7 @@ use crate::logic::bout::{Look, Side};
 use crate::logic::fray::MEN;
 use crate::logic::ring::{Ring, SIDES, V3, flat, heading, turn};
 use crate::logic::rng::Rng;
-use crate::logic::roster::CROWD;
+use crate::logic::roster::crowd;
 use crate::places::Place;
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -721,6 +721,7 @@ impl Stage {
         }
         let size = place.map_or(14, |p| p.crowd);
         let size = if self.small { size.div_ceil(2) } else { size };
+        let faces = crowd();
         for i in 0..size {
             // The way to the door stays free.
             let a = door + 0.6 + (std::f32::consts::TAU - 1.2) * (i as f32 + 0.5) / size as f32;
@@ -731,7 +732,7 @@ impl Stage {
             if doctor_at.is_some_and(|d| flat(d, at) < 1.0) || place.is_some_and(|p| flat(p.host.0, at) < 1.0 || p.things.iter().any(|t| flat(t.1, at) < 0.9)) {
                 continue;
             }
-            let model = CROWD[self.rng.below(CROWD.len())];
+            let model = faces[self.rng.below(faces.len())];
             self.want(game, model);
             self.jobs.push_back(job(What::Watcher, model, standing(at), heading(at, centre)));
         }

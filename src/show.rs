@@ -12,7 +12,7 @@ use crate::logic::ring::{Ring, V3, candidates, flat, spread};
 use crate::logic::rng::Rng;
 use crate::logic::roster::{Fighter, fighters, in_form, trained};
 use crate::logic::talk::{Cue, Say, Talk};
-use crate::logic::seasons::{MOST_GROUNDS, SEASON, slept};
+use crate::logic::seasons::{SEASON, slept};
 use crate::places::{PLACES, Place};
 use crate::sound::{Fx, Levels, Sound};
 use crate::stage::{HIP_HOP, METAL, OPENING, Stage};
@@ -344,6 +344,8 @@ pub struct Show {
     search: Option<Search>,
     /// The measured places, and behind them the grounds of the player.
     places: Vec<&'static Place>,
+    /// So many of them are not the player's grounds.
+    fixed: usize,
     blips: Vec<Option<u32>>,
     pins_told: usize,
     slow: f32,
@@ -427,12 +429,16 @@ pub struct Show {
     auto: auto::Auto,
 }
 
-/// A place of the player's own, in the shape of the others. There are at most a handful of them in a session.
-fn ground(i: usize, at: V3, door: f32) -> &'static Place {
-    const NAMES: [&str; MOST_GROUNDS] = ["Your Ground", "Your Ground 2", "Your Ground 3", "Your Ground 4", "Your Ground 5", "Your Ground 6"];
+/// A place without things of its own, in the shape of the others. There are at most a handful of them in a session.
+fn plain(name: String, line: &'static str, at: V3, door: f32, crowd: usize) -> &'static Place {
     let a = door + 0.75;
     let host = [at[0] + 6.4 * a.cos(), at[1] + 6.4 * a.sin(), at[2]];
-    Box::leak(Box::new(Place { name: NAMES[i.min(MOST_GROUNDS - 1)], line: "Your ground. Our rules.", at, crowd: 20, door, host: (host, crate::logic::ring::heading(host, [at[0] + 9.0 * door.cos(), at[1] + 9.0 * door.sin(), at[2]])), things: &[] }))
+    let before = [at[0] + 9.0 * door.cos(), at[1] + 9.0 * door.sin(), at[2]];
+    Box::leak(Box::new(Place { name: name.leak(), line, at, crowd, door, host: (host, crate::logic::ring::heading(host, before)), things: &[] }))
+}
+
+fn ground(i: usize, at: V3, door: f32) -> &'static Place {
+    plain(if i == 0 { "Your Ground".into() } else { format!("Your Ground {}", i + 1) }, "Your ground. Our rules.", at, door, 20)
 }
 
 /// What the crowd shouts. Only to be read: there are no voices for it.
@@ -442,6 +448,8 @@ pub const WORRIED: [&str; 4] = ["Get your arms up!", "Get off the fence!", "Brea
 
 impl Show {
     pub fn new(game: Game, sound: Arc<Sound>, dir: PathBuf, seed: u64) -> Self {
+        let own = crate::files::read(&dir);
+        crate::logic::roster::welcome(own.fighters, own.crowd);
         let (mut career, how) = career::load(&dir);
         let mut log = vec![format!(
             "save: {how:?}, {} wins, {} losses, rung {}, moves known {}/{}",
@@ -450,7 +458,11 @@ impl Show {
         let mut rng = Rng::new(seed);
         let mut dirty = career.people_the_ladder(&mut rng);
         log.push(format!("the ladder: {:?}, next {:?}", career.gates, career.gate()));
-        let places = PLACES.iter().chain(career.grounds.iter().enumerate().map(|(i, g)| ground(i, g.at, g.door))).collect();
+        log.extend(own.notes);
+        let mut places: Vec<&'static Place> = PLACES.iter().collect();
+        places.extend(own.places.into_iter().map(|p| plain(p.name, "Your ground. Our rules.", p.at, p.door, p.crowd)));
+        let fixed = places.len();
+        places.extend(career.grounds.iter().enumerate().map(|(i, g)| ground(i, g.at, g.door)));
         if career.open_bet > 0 {
             log.push(format!("the game was closed during a bout, {} go back", career.open_bet));
             career.owed = (career.owed + career.open_bet).min(career::MAX_PAYOUT);
@@ -463,7 +475,7 @@ impl Show {
         Self {
             game, career, hud: Hud::default(), log, last_end: None, stage: Stage::new(seed ^ 0x51), sound, dir, talk: Talk::new(seed ^ 0x77),
             rng, mode: Mode::Idle, pick: 0, card: None, run: Run::default(), night: None, mood: Mood::default(), bout: None, look: Look::default(), venue: None,
-            shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: Vec::new(), places, pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
+            shut: false, closed: false, greeted: false, pin_wait: 0.0, ready: None, search: None, blips: Vec::new(), places, fixed, pins_told: 0, slow: 0.0, pay_wait: 3.0, status: 0.0, trouble: 0.0,
             banner_for: 0.0, result: None, note_for: 0.0, dirty, set: Settings::default(), last_foe: None, time: 0.0, came_back_said: false, caption: None, side: false, side_wait: 3.0, caged: false, beating: Default::default(), cheered: -99.0, crane_near: false, parked: None, away: 0.0, hinted: false, menu_for: 0.0, ringside: None, looks: [0; MEN], fray: None, cash: None, bets: 0.0, held: false, in_view: 0.0, asked: (false, false), clock: (None, 0.0), letter: None, promised: None, ground_asked: (false, false), waiting: None, limping: None, limp_check: 0.0, extra: 0, tonight: 0, bouts_tonight: [0; 2], raid: None, flight: None, stormed: false, hoarse: 0.0, hero: String::new(), shirt: Default::default(), shirt_asked: false,
             #[cfg(feature = "auto")]
             auto: Default::default(),
@@ -976,7 +988,7 @@ impl Show {
         }
         if input.forget {
             let at = self.game.player().and_then(|h| self.game.position(h));
-            let near = at.and_then(|at| (PLACES.len()..self.places.len()).min_by(|a, b| flat(self.places[*a].at, at).total_cmp(&flat(self.places[*b].at, at))));
+            let near = at.and_then(|at| (self.fixed..self.places.len()).min_by(|a, b| flat(self.places[*a].at, at).total_cmp(&flat(self.places[*b].at, at))));
             let Some(i) = near else {
                 self.note(t("You have no cage of your own."), 4.0);
                 return;
@@ -985,11 +997,11 @@ impl Show {
                 self.finish("a ground is given up");
             }
             self.log.push(format!("given up: {}", self.places[i].name));
-            self.career.grounds.remove(i - PLACES.len());
-            self.places.truncate(PLACES.len());
+            self.career.grounds.remove(i - self.fixed);
+            self.places.truncate(self.fixed);
             self.places.extend(self.career.grounds.iter().enumerate().map(|(i, g)| ground(i, g.at, g.door)));
             // The names move up: all of their pins are made anew.
-            for id in self.blips.drain(PLACES.len().min(self.blips.len())..).flatten() {
+            for id in self.blips.drain(self.fixed.min(self.blips.len())..).flatten() {
                 self.game.remove_blip(id);
             }
             self.pin_wait = 0.0;
@@ -2313,6 +2325,9 @@ impl Show {
         let mut pool: Vec<u64> = all.iter().map(|l| l.1).filter(|l| !not.contains(l) && !recent.contains(l) && self.career.willing(*l)).collect();
         if pool.is_empty() {
             pool = all.iter().map(|l| l.1).filter(|l| !not.contains(l)).collect();
+        }
+        if pool.is_empty() {
+            pool = all.iter().map(|l| l.1).collect();
         }
         pool[self.rng.below(pool.len())]
     }

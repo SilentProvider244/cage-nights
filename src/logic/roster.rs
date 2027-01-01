@@ -19,6 +19,9 @@ pub struct Fighter {
     /// Came from a file of the player's.
     #[serde(default)]
     pub guest: bool,
+    /// Always looks like this.
+    #[serde(default)]
+    pub body: Option<u64>,
     pub lines: Lines,
 }
 
@@ -31,7 +34,29 @@ struct Cast {
 fn cast() -> &'static Cast {
     static CAST: OnceLock<Cast> = OnceLock::new();
     // Checked by the tests; the file is part of the library.
-    CAST.get_or_init(|| serde_json::from_str(include_str!("../../voice/lines.json")).expect("voice/lines.json"))
+    CAST.get_or_init(|| {
+        let mut cast: Cast = serde_json::from_str(include_str!("../../voice/lines.json")).expect("voice/lines.json");
+        cast.fighters.extend(lock().0.drain(..));
+        cast
+    })
+}
+
+/// What the player's own files bring, until the cast is asked for the first time.
+static GUESTS: std::sync::Mutex<(Vec<Fighter>, Vec<u64>)> = std::sync::Mutex::new((Vec::new(), Vec::new()));
+
+fn lock() -> std::sync::MutexGuard<'static, (Vec<Fighter>, Vec<u64>)> {
+    GUESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Before anything else asks for the fighters: afterwards it has no effect on them.
+pub fn welcome(fighters: Vec<Fighter>, crowd: Vec<u64>) {
+    *lock() = (fighters, crowd);
+}
+
+/// Who comes to watch.
+pub fn crowd() -> Vec<u64> {
+    let own = lock().1.clone();
+    if own.is_empty() { CROWD.to_vec() } else { own }
 }
 
 pub fn fighters() -> &'static [Fighter] {
@@ -119,8 +144,11 @@ impl Fighter {
     }
 
     /// Everybody this voice can belong to.
-    pub fn looks(&self) -> &'static [(&'static str, u64)] {
-        if self.female { &WOMEN } else { &MEN }
+    pub fn looks(&self) -> Vec<(&'static str, u64)> {
+        match self.body {
+            Some(m) => vec![("own model", m)],
+            None => if self.female { WOMEN.to_vec() } else { MEN.to_vec() },
+        }
     }
 }
 

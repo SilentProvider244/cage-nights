@@ -3,6 +3,7 @@
 //! PengVIn loads this library, VISE calls it once per script tick. People, fences and money can only be ordered from
 //! there, so the whole evening runs in that tick. The screen and the keys live on other threads and meet it in `Shared`.
 pub mod commands;
+pub mod files;
 pub mod game;
 pub mod hud;
 pub mod lang;
