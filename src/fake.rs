@@ -88,6 +88,7 @@ struct World {
     copies: BTreeMap<u32, (BTreeMap<u32, u32>, f32)>,
     no_copy: bool,
     cars: BTreeSet<u64>,
+    bloody: BTreeSet<u64>,
     /// The test build gives orders to the player as well.
     led: bool,
     no_phone: bool,
@@ -155,7 +156,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), bloody: BTreeSet::new(), led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -646,6 +647,15 @@ impl Backend for Fake {
             if !w.cars.contains(&id) || a[2] == 0 || a[2] > 2 { w.bad(format!("{short} {a:?}")); }
             one(0)
         }
+        else if is(&c::APPLY_PED_BLOOD_DAMAGE) {
+            if !(0.0..=1.0).contains(&fl(a[2])) || fl(a[3]) != 1.0 || !(0.0..=1.0).contains(&fl(a[5])) { w.bad(format!("blood {a:?}")); }
+            w.bloody.insert(id);
+            one(0)
+        }
+        else if is(&c::SET_PED_SWEAT) { if !(0.0..=100.0).contains(&fl(a[2])) { w.bad(format!("sweat {a:?}")); } one(0) }
+        else if is(&c::CLEAR_PED_BLOOD_DAMAGE) { w.bloody.remove(&id); one(0) }
+        else if is(&c::CLEAR_PED_SWEAT) { one(0) }
+        else if is(&c::IS_BLOODY) { one(w.bloody.contains(&id) as u64) }
         else if is(&c::IS_PED_MALE) { one(!w.woman as u64) }
         else if is(&c::GET_ITEMSLOT_KIT_FOR_PED) { one(w.clothes.get(&(a[2] as u32)).copied().unwrap_or(0) as u64) }
         else if is(&c::REMOVE_OUTFIT_KIT_FROM_PED) {
@@ -2522,11 +2532,13 @@ fn a_beating_hurts_until_the_doctor_or_sleep() {
     r.run(12.0);
     assert!(r.w.borrow().limps.contains_key(&ME), "no limp");
     assert!(r.show.career.season.losses == 1 && r.show.career.fought);
+    assert!(r.w.borrow().bloody.contains(&ME));
     // The menu has a line for it as long as it hurts.
     let cash = r.w.borrow().cash;
     r.take(7);
     r.run(3.0);
     assert_eq!((r.w.borrow().cash, r.show.career.injury(&body)), (cash - 250, 0), "{}", r.show.log.join("\n"));
+    assert!(!r.w.borrow().bloody.contains(&ME), "still bloody after the doctor");
     assert!(r.w.borrow().limps.is_empty());
     // And sleep.
     r.show.career.injure(&body);

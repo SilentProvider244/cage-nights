@@ -876,6 +876,25 @@ impl Game {
         [before, self.call(&c::GET_PED_BRAWLING_STYLE, &h.0).map_or(0, |r| r[0] as u32)]
     }
 
+    /// More blood on somebody, 0 to 1 of it all, coming up within a second and never beyond `most`.
+    pub fn bleed(&mut self, h: Handle, more: f32, most: f32) {
+        self.call(&c::APPLY_PED_BLOOD_DAMAGE, &[h.0[0], h.0[1], f(more.clamp(0.0, 1.0)), f(1.0), 0, f(most.clamp(0.0, 1.0))]);
+    }
+
+    /// 0 dry, 1 dripping.
+    pub fn sweat(&mut self, h: Handle, how: f32) {
+        self.call(&c::SET_PED_SWEAT, &[h.0[0], h.0[1], f(how.clamp(0.0, 1.0) * 100.0)]);
+    }
+
+    pub fn bloody(&mut self, h: Handle) -> bool {
+        self.yes(&c::IS_BLOODY, &h.0)
+    }
+
+    pub fn wash(&mut self, h: Handle) {
+        self.call(&c::CLEAR_PED_BLOOD_DAMAGE, &h.0);
+        self.call(&c::CLEAR_PED_SWEAT, &h.0);
+    }
+
     pub fn is_man(&mut self, h: Handle) -> bool {
         self.yes(&c::IS_PED_MALE, &h.0)
     }

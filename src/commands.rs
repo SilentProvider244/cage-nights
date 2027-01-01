@@ -90,6 +90,11 @@ pub const DELETE_VEHICLE: Cmd = Cmd { name: "VEHICLE::DELETE_VEHICLE", hash: 0x7
 pub const SET_VEHICLE_ENGINE_ON: Cmd = Cmd { name: "VEHICLE::SET_VEHICLE_ENGINE_ON", hash: 0x3465D18749B305EB, cells: 5 };
 pub const SET_VEHICLE_LIGHTS: Cmd = Cmd { name: "VEHICLE::SET_VEHICLE_LIGHTS", hash: 0x6AD351829D60F5F1, cells: 3 };
 pub const SET_VEHICLE_DOORS_LOCKED: Cmd = Cmd { name: "VEHICLE::SET_VEHICLE_DOORS_LOCKED", hash: 0xF8A2AA2669087595, cells: 3 };
+pub const APPLY_PED_BLOOD_DAMAGE: Cmd = Cmd { name: "PED::APPLY_PED_BLOOD_DAMAGE_BY_ZONE", hash: 0x4D5D9DF525455468, cells: 6 };
+pub const SET_PED_SWEAT: Cmd = Cmd { name: "PED::SET_PED_SWEAT", hash: 0xA69C82E0D84FBFA0, cells: 3 };
+pub const CLEAR_PED_BLOOD_DAMAGE: Cmd = Cmd { name: "PED::CLEAR_PED_BLOOD_DAMAGE", hash: 0x5A5BA7E8701DD98A, cells: 2 };
+pub const CLEAR_PED_SWEAT: Cmd = Cmd { name: "PED::_CLEAR_PED_SWEAT", hash: 0xEBD9415696ACCF5C, cells: 2 };
+pub const IS_BLOODY: Cmd = Cmd { name: "PED::_IS_BLOODY", hash: 0xE63EAC6E775AA9B4, cells: 2 };
 pub const VISE_PHONE_NOTIFY: Cmd = Cmd { name: "VISE::_PHONE_NOTIFY", hash: 0x5649534550484E31, cells: 7 };
 pub const VISE_IS_MISSION_ACTIVE: Cmd = Cmd { name: "VISE::_IS_MISSION_ACTIVE", hash: 0x5649534553544F02, cells: 0 };
 pub const SET_ENTITY_VISIBLE: Cmd = Cmd { name: "ENTITY::SET_ENTITY_VISIBLE", hash: 0x37B27ED0E86B4B03, cells: 3 };
@@ -240,6 +245,11 @@ pub const ALL: &[&Cmd] = &[
     &SET_VEHICLE_ENGINE_ON,
     &SET_VEHICLE_LIGHTS,
     &SET_VEHICLE_DOORS_LOCKED,
+    &APPLY_PED_BLOOD_DAMAGE,
+    &SET_PED_SWEAT,
+    &CLEAR_PED_BLOOD_DAMAGE,
+    &CLEAR_PED_SWEAT,
+    &IS_BLOODY,
     &VISE_PHONE_NOTIFY,
     &VISE_IS_MISSION_ACTIVE,
     &SET_ENTITY_VISIBLE,
