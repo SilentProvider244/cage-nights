@@ -66,6 +66,17 @@ impl Show {
             return;
         }
         (set.cars, set.camera) = (true, true);
+        if option_env!("CAGE_FPS").is_some() {
+            self.stage.try_old = option_env!("CAGE_FPS") == Some("alt");
+            let ms = self.auto.frame.replace(std::time::Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+            self.auto.frames.push(ms);
+            if self.auto.frames.iter().sum::<f32>() > 2000.0 {
+                let mut a = std::mem::take(&mut self.auto);
+                let what = format!("{:?}", self.mode);
+                self.measured(&mut a, &format!("Kampf {} {}", option_env!("CAGE_FPS").unwrap_or(""), what.chars().take_while(|c| c.is_alphanumeric()).collect::<String>()));
+                self.auto = a;
+            }
+        }
         if matches!(PLAN, Some("compare" | "flinch")) {
             // Has to last.
             set.hurt = 0.3;
@@ -456,32 +467,31 @@ impl Show {
         }
     }
 
-    /// The cage is built anew with another crowd every time: what nobody sees may still cost something.
+    /// The same cage in another light every time, from the inside and from the outside.
     fn bench_crowd(&mut self, a: &mut Auto) {
-        // Whether the lamps shine themselves or a light without shadow does, and whether the boards throw a shadow. There and back again.
-        const LIGHT: Option<[f32; 5]> = Some([4.5, 30.0, 200.0, 14.0, 60.0]);
-        const PARTS: [(&str, Option<(Option<[f32; 5]>, bool)>); 9] = [
-            ("wie bisher", Some((None, false))), ("Lampen an, Zaun ohne Schatten", Some((None, true))), ("eigenes Licht", Some((LIGHT, false))), ("eigenes Licht, Zaun ohne Schatten", Some((LIGHT, true))),
-            ("ohne Käfig", None), ("eigenes Licht, Zaun ohne Schatten 2", Some((LIGHT, true))), ("eigenes Licht 2", Some((LIGHT, false))), ("Lampen an, Zaun ohne Schatten 2", Some((None, true))), ("wie bisher 2", Some((None, false))),
+        // Height, range and strength at the lamps, range and strength over the middle; the old way has to come first.
+        const PARTS: [(&str, Option<[f32; 5]>); 7] = [
+            ("wie bisher", None), ("gleichmaessig", Some([4.5, 30.0, 200.0, 14.0, 60.0])), ("nur von den Lampen", Some([3.6, 22.0, 200.0, 0.0, 0.0])), ("nur von den Lampen, eng", Some([3.6, 13.0, 200.0, 0.0, 0.0])),
+            ("Mitte stark", Some([3.6, 12.0, 30.0, 11.0, 300.0])), ("Mitte sehr stark", Some([3.6, 12.0, 60.0, 10.0, 1500.0])), ("tief von den Lampen", Some([2.4, 16.0, 400.0, 8.0, 60.0])),
         ];
-        const LONG: f32 = if cfg!(test) { 0.1 } else { 18.0 };
-        const FIRST: f32 = if cfg!(test) { 0.02 } else { 5.0 };
-        let Some((name, things)) = PARTS.get(a.key).copied() else { return };
+        const LONG: f32 = if cfg!(test) { 0.05 } else { 9.0 };
+        const FIRST: f32 = if cfg!(test) { 0.01 } else { 3.0 };
+        let Some((name, light)) = PARTS.get(a.key / 2).copied() else { return };
+        let out = a.key % 2 == 1;
         let ms = a.frame.replace(std::time::Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
         self.side_wait = 99.0;
-        a.no_cage = things.is_none();
-        self.stage.try_things = things.map(|_| (9, true, true));
-        self.stage.try_light = things.and_then(|t| t.0);
-        self.stage.try_shadowless = things.is_some_and(|t| t.1);
+        a.no_cage = false;
+        self.stage.try_old = light.is_none();
+        self.stage.try_light = light;
         if !a.running {
             a.t += ms / 1000.0;
-            let ready = if things.is_none() { self.in_view > 0.0 && !self.stage.up() } else { self.stage.settled() };
-            if ready && (cfg!(test) || a.t > 6.0) || a.t > 40.0 {
+            let ready = self.stage.settled();
+            if ready && (cfg!(test) || a.key > 0 || a.t > 6.0) || a.t > 40.0 {
                 if !ready {
                     self.test(format!("FEHLER Messung {name}: nicht bereit, {:?}", self.stage.count()));
                 }
                 if let Some(me) = self.game.player() {
-                    self.game.place(me, [-1067.7, 248.6, 3.1], std::f32::consts::PI);
+                    self.game.place(me, if out { [-1068.6, 255.0, 3.1] } else { [-1067.7, 248.6, 3.1] }, std::f32::consts::PI);
                 }
                 (a.running, a.part, a.t) = (true, 0.0, 0.0);
                 a.frames.clear();
@@ -495,11 +505,9 @@ impl Show {
         if a.part < LONG {
             return;
         }
-        self.measured(a, name);
-        // Down with it, the next one has other people.
-        self.finish("measured");
+        self.measured(a, &format!("{name}{}", if out { ", aussen" } else { "" }));
         (a.key, a.running) = (a.key + 1, false);
-        if a.key == PARTS.len() {
+        if a.key == PARTS.len() * 2 {
             self.test("FERTIG".into());
         }
     }

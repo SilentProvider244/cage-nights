@@ -1101,12 +1101,12 @@ impl Game {
         }
     }
 
-    #[cfg(feature = "auto")]
+    /// It is seen as before, and no light has to work its way around it.
     pub fn no_shadow(&mut self, h: Handle) {
         self.call(&c::SUPPRESS_SHADOW, &[h.0[0], h.0[1], 1]);
     }
 
-    #[cfg(feature = "auto")]
+    /// How strong the lights of a thing of ours shine.
     pub fn intensity(&mut self, h: Handle, how: f32) {
         self.call(&c::SET_LIGHTS_INTENSITY, &[h.0[0], h.0[1], f(how)]);
     }

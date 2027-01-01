@@ -94,9 +94,7 @@ pub const GET_DEFAULT_UNARMED: Cmd = Cmd { name: "WEAPON::_GET_DEFAULT_UNARMED_W
 pub const IS_POSITION_OCCUPIED: Cmd = Cmd { name: "MISC::IS_POSITION_OCCUPIED", hash: 0xBC7CEFEA7DA35C12, cells: 11 };
 pub const SET_VEHICLE_ON_GROUND: Cmd = Cmd { name: "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", hash: 0xFE1F80AD8D9CCCDA, cells: 5 };
 pub const IS_VEHICLE_ON_ALL_WHEELS: Cmd = Cmd { name: "VEHICLE::IS_VEHICLE_ON_ALL_WHEELS", hash: 0xD69AB11FF2A2EE6A, cells: 2 };
-#[cfg(feature = "auto")]
 pub const SUPPRESS_SHADOW: Cmd = Cmd { name: "OBJECT::SET_ENTITY_FLAG_SUPPRESS_SHADOW", hash: 0x022B466821EE9130, cells: 3 };
-#[cfg(feature = "auto")]
 pub const SET_LIGHTS_INTENSITY: Cmd = Cmd { name: "GRAPHICS::_SET_LIGHTS_INTENSITY_FOR_ENTITY", hash: 0x53A80D1BF83F0785, cells: 3 };
 #[cfg(feature = "auto")]
 pub const BLOCK_PED_REACTIONS: Cmd = Cmd { name: "PED::_SET_BLOCK_PED_REACTIONS", hash: 0xB60F8316E79B116D, cells: 3 };
@@ -274,9 +272,7 @@ pub const ALL: &[&Cmd] = &[
     &IS_POSITION_OCCUPIED,
     &SET_VEHICLE_ON_GROUND,
     &IS_VEHICLE_ON_ALL_WHEELS,
-    #[cfg(feature = "auto")]
     &SUPPRESS_SHADOW,
-    #[cfg(feature = "auto")]
     &SET_LIGHTS_INTENSITY,
     #[cfg(feature = "auto")]
     &BLOCK_PED_REACTIONS,

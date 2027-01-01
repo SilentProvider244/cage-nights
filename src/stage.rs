@@ -18,6 +18,8 @@ pub const HOST: u64 = 0x83A3_FD67_BAE4_C21F;
 pub const DOCTORS: [u64; 2] = [0x7462_BBDC_EB2B_8C3B, 0x8EB4_DCF5_D5E5_A2D4];
 /// How long the camera looks at the two before the bell.
 pub const OPENING: f32 = 4.6;
+/// Height, range and strength of the light at every lamp, range and strength of the one over the cage.
+const LIGHT: [f32; 5] = [3.6, 18.0, 250.0, 11.0, 1200.0];
 const LAMP: u64 = 0x890E_6F9B_BC3E_42EC;
 /// The referee, best first.
 pub const REFEREES: [u64; 3] = [0x96D9_2D9F_2D39_D637, 0x0CF7_D6E4_2B58_5A9F, 0xAFC1_AF61_FA61_5800];
@@ -309,9 +311,10 @@ pub struct Stage {
     /// For measuring: height, range and strength of a light where each lamp stands, and of one over the cage.
     #[cfg(feature = "auto")]
     pub try_light: Option<[f32; 5]>,
-    /// For measuring: the boards throw no shadow.
+    /// For measuring: lamps and boards as they were up to 1.6.0.
     #[cfg(feature = "auto")]
-    pub try_shadowless: bool,
+    pub try_old: bool,
+    dim_again: f32,
     /// Where the lamps of the place stand.
     lights: Vec<V3>,
     room: crate::room::Room,
@@ -733,7 +736,8 @@ impl Stage {
             #[cfg(feature = "auto")]
             try_light: None,
             #[cfg(feature = "auto")]
-            try_shadowless: false,
+            try_old: false,
+            dim_again: 0.0,
             lights: Vec::new(),
             room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
@@ -1328,10 +1332,6 @@ impl Stage {
                 }
                 self.fence.push(h);
                 if matches!(job.what, What::Panel(_) | What::Gate(_)) {
-                    #[cfg(feature = "auto")]
-                    if self.try_shadowless {
-                        game.no_shadow(h);
-                    }
                     self.boards += 1;
                     if !self.jobs.iter().any(|j| matches!(j.what, What::Panel(_) | What::Gate(_))) {
                         self.notes.push(format!("cage up: {} boards, {} ordered again", self.boards, self.lost_orders));
@@ -1770,27 +1770,47 @@ impl Stage {
         }
     }
 
+    /// The lamps of the place and the chain-link cost a sixth of all pictures: every lamp threw the shadow of every wire.
+    /// So the lamps stand there dark, the boards throw no shadow, and a light of our own shines from where the lamps are.
+    fn light_up(&mut self, game: &mut Game, dt: f32) {
+        #[cfg(feature = "auto")]
+        if self.try_old {
+            return;
+        }
+        self.dim_again -= dt;
+        if self.dim_again <= 0.0 {
+            self.dim_again = 2.0;
+            for h in self.fence.clone() {
+                let model = game.model(h);
+                if model == LAMP {
+                    game.intensity(h, 0.0);
+                } else if BOARDS.contains(&model) {
+                    game.no_shadow(h);
+                }
+            }
+        }
+        let Some(ring) = self.ring.filter(|_| self.lit && self.lamps) else { return };
+        #[cfg(feature = "auto")]
+        let [high, range, strength, over, middle] = self.try_light.unwrap_or(LIGHT);
+        #[cfg(not(feature = "auto"))]
+        let [high, range, strength, over, middle] = LIGHT;
+        for l in self.lights.clone() {
+            // A little towards the cage, as a lamp shines.
+            let k = 1.5 / flat(l, ring.centre).max(1.5);
+            game.shine([l[0] + (ring.centre[0] - l[0]) * k, l[1] + (ring.centre[1] - l[1]) * k, l[2] + high], range, strength);
+        }
+        if middle > 0.0 {
+            game.shine([ring.centre[0], ring.centre[1], ring.centre[2] + 5.5], over, middle);
+        }
+    }
+
     /// Every frame while the cage stands.
     pub fn hold(&mut self, game: &mut Game, dt: f32) {
         if self.law_off || self.fighters.iter().any(Option::is_some) {
             game.no_incidents_now();
             game.street_stays_calm();
         }
-        #[cfg(feature = "auto")]
-        if let (Some([high, range, strength, over, middle]), Some(ring)) = (self.try_light, self.ring) {
-            self.lamps = true;
-            for l in self.lights.clone() {
-                // A little towards the cage, as a lamp shines.
-                let k = 1.5 / flat(l, ring.centre).max(1.5);
-                game.shine([l[0] + (ring.centre[0] - l[0]) * k, l[1] + (ring.centre[1] - l[1]) * k, l[2] + high], range, strength);
-            }
-            game.shine([ring.centre[0], ring.centre[1], ring.centre[2] + 5.5], over, middle);
-            for h in self.fence.clone() {
-                if game.model(h) == LAMP {
-                    game.intensity(h, 0.0);
-                }
-            }
-        }
+        self.light_up(game, dt);
         #[cfg(feature = "auto")]
         if self.no_light {
             self.lit = false;
