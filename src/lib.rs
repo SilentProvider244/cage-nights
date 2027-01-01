@@ -445,7 +445,7 @@ impl NativeMod for CageNights {
             limp: c.register_bool("limp", &own("Limp when hurt"), &own("After a knockout, until you sleep or pay the doctor."), true, None, 0),
             shirt_off: c.register_bool("shirt_off", &own("Shirt off"), &own("Jason fights without a top. Off by default: other clothing mods may mind."), false, None, 0),
             crowd_size: c.register_choice("crowd_size", &own("People around the cage"), &own("Half of them are easier on the frame rate."), &[&own("Half"), &own("All")], 1, None, 0),
-            cars: c.register_bool("cars", &own("Cars at the cage"), &own("Two parked cars light it up, where there is room."), true, None, 0),
+            cars: c.register_bool("cars", &own("Cars at the cage"), &own("Two parked cars light it up, where there is room."), false, None, 0),
             marks: c.register_bool("marks", &own("Blood and sweat"), &own("A fight is to be seen on you, until you sleep or see the doctor."), true, None, 0),
             before: c.register_int("before", &own("Fights before yours"), &own("How many others box first on a full card."), 2, 1, 3, 1, None, 0),
             voice: level("volume_voices", &own("Voices"), &own("Volume of fighters and announcer."), 100),

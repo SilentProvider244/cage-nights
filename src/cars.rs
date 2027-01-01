@@ -11,7 +11,8 @@ enum Car {
     /// Model, place, heading.
     Wanted(u64, V3, f32),
     Ordered(u64, V3, f32),
-    Here(Handle, f32),
+    /// How long it still settles, and where it belongs.
+    Here(Handle, f32, V3),
 }
 
 #[derive(Default)]
@@ -34,7 +35,7 @@ impl Cars {
                 let turn = heading(at, ring.centre);
                 let (s, c) = turn.sin_cos();
                 let mut z = at[2];
-                for (long, wide) in [(0.0, 0.0), (2.7, 1.2), (2.7, -1.2), (-2.7, 1.2), (-2.7, -1.2)] {
+                for (long, wide) in [(0.0, 0.0), (3.0, 1.3), (3.0, -1.3), (-3.0, 1.3), (-3.0, -1.3)] {
                     let p = [at[0] - s * long + c * wide, at[1] + c * long + s * wide];
                     let low = game.ground([p[0], p[1], ring.centre[2] + 1.2])?;
                     let high = game.ground([p[0], p[1], ring.centre[2] + 4.0])?;
@@ -45,8 +46,8 @@ impl Cars {
                         z = low;
                     }
                 }
-                let free = taken.iter().all(|t| crate::logic::ring::flat(*t, at) > 3.6) && !game.on_road(at);
-                free.then_some(([at[0], at[1], z + 0.6], turn))
+                let free = taken.iter().all(|t| crate::logic::ring::flat(*t, at) > 4.2) && !game.on_road(at) && !game.occupied([at[0], at[1], z + 1.0], 3.6);
+                free.then_some(([at[0], at[1], z], turn))
             });
             if let Some((at, turn)) = spot {
                 self.all.push(Car::Wanted(MODELS[(pick + k) % MODELS.len()], at, turn));
@@ -62,13 +63,30 @@ impl Cars {
             match car {
                 Car::Wanted(model, at, turn) => {
                     if !game.request_model(*model) {
-                        *car = Car::Here(Handle([0, 0]), -1.0);
+                        *car = Car::Here(Handle([0, 0]), -1.0, [0.0; 3]);
                         continue;
                     }
                     if !self.models.contains(model) {
                         self.models.push(*model);
                     }
-                    if game.model_loaded(*model) && let Some(id) = game.order_vehicle(*model, *at, *turn) {
+                    if !game.model_loaded(*model) {
+                        continue;
+                    }
+                    // On its own wheels: with one height for all, a big one began in the ground and was thrown over.
+                    let Some((low, high)) = game.model_size(*model).filter(|(low, high)| high[1] - low[1] < 6.4) else {
+                        self.notes.push("a car of no known size".into());
+                        *car = Car::Here(Handle([0, 0]), -1.0, [0.0; 3]);
+                        continue;
+                    };
+                    let _ = high;
+                    let at = &[at[0], at[1], at[2] - low[2] + 0.06];
+                    // Somebody has parked or stands there by now.
+                    if game.occupied([at[0], at[1], at[2] + 0.3], 3.2) {
+                        self.notes.push("no car: somebody is there".into());
+                        *car = Car::Here(Handle([0, 0]), -1.0, [0.0; 3]);
+                        continue;
+                    }
+                    if let Some(id) = game.order_vehicle(*model, *at, *turn) {
                         *car = Car::Ordered(id, *at, *turn);
                         // One at a time.
                         break;
@@ -78,22 +96,31 @@ impl Cars {
                     Made::Wait => {}
                     Made::Lost => {
                         self.notes.push("a car did not come".into());
-                        *car = Car::Here(Handle([0, 0]), -1.0);
+                        *car = Car::Here(Handle([0, 0]), -1.0, [0.0; 3]);
                     }
                     Made::Here(h) => {
                         game.keep(h);
                         game.show(h);
                         game.place(h, *at, *turn);
                         game.parked(h);
-                        self.notes.push("a car is here, lights on the cage".into());
-                        *car = Car::Here(h, 2.0);
+                        game.settle(h);
+                        *car = Car::Here(h, 1.5, *at);
                     }
                 },
                 // It settles on its wheels, and stays there.
-                Car::Here(h, t) if *t > 0.0 => {
+                Car::Here(h, t, at) if *t > 0.0 => {
                     *t -= dt;
-                    if *t <= 0.0 {
+                    let Some(now) = game.position(*h) else { continue };
+                    let off = crate::logic::ring::flat(now, *at).max((now[2] - at[2]).abs());
+                    let stands = *t > 0.0 || game.on_wheels(*h);
+                    if off > 0.7 || !stands {
+                        // Better none than one on its roof.
+                        self.notes.push(format!("a car is taken away: {off:.1} m off, on its wheels {stands}"));
+                        game.delete_vehicle(*h);
+                        *car = Car::Here(Handle([0, 0]), -1.0, [0.0; 3]);
+                    } else if *t <= 0.0 {
                         game.freeze(*h, true);
+                        self.notes.push(format!("a car stands on its wheels, {off:.2} m off, lights on the cage"));
                     }
                 }
                 Car::Here(..) => {}
@@ -119,7 +146,7 @@ impl Cars {
             match car {
                 Car::Wanted(..) => {}
                 Car::Ordered(id, ..) => self.late.push((id, 0.0)),
-                Car::Here(h, _) if h.0 != [0, 0] && game.exists(h) => game.delete_vehicle(h),
+                Car::Here(h, ..) if h.0 != [0, 0] && game.exists(h) => game.delete_vehicle(h),
                 Car::Here(..) => {}
             }
         }

@@ -129,6 +129,8 @@ const PUNCH_BUTTONS: [&str; 11] = [
     "INPUT_MELEE_ATTACK", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY", "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_ATTACK", "INPUT_ATTACK2",
     "INPUT_MELEE_GRAPPLE", "INPUT_MELEE_GRAPPLE_ATTACK", "INPUT_MELEE_GRAPPLE_ATTACK_LIGHT", "INPUT_MELEE_GRAPPLE_ATTACK_HEAVY", "INPUT_MELEE_COUNTER",
 ];
+/// Empty hands, should the game not say itself.
+const FISTS: u32 = 0x5595_784F;
 const SHORT_RANGE: u32 = 0x5252_1B55;
 const BLIP_STYLE: u32 = 0xFA79_D23F;
 /// The game's own fist.
@@ -697,7 +699,37 @@ impl Game {
     }
 
     pub fn bare_hands(&mut self, h: Handle) {
-        self.call(&c::SET_CURRENT_PED_WEAPON, &[h.0[0], h.0[1], joaat("WEAPON_UNARMED") as u64, 1, 0, 0, 0, 4]);
+        let fists = self.fists(h);
+        self.call(&c::SET_CURRENT_PED_WEAPON, &[h.0[0], h.0[1], fists as u64, 1, 0, 0, 0, 0]);
+    }
+
+    /// What the game calls empty hands. A name it does not know leaves the gun where it is, without a word.
+    pub fn fists(&mut self, h: Handle) -> u32 {
+        self.call(&c::GET_DEFAULT_UNARMED, &h.0).map(|r| r[0] as u32).filter(|f| *f != 0).unwrap_or(FISTS)
+    }
+
+    /// Cars or people within `r` metres.
+    pub fn occupied(&mut self, at: V3, r: f32) -> bool {
+        !sane(at) || self.yes(&c::IS_POSITION_OCCUPIED, &[xy(at), f(at[2]), f(r), 0, 1, 1, 0, 0, 0, 0, 0])
+    }
+
+    pub fn on_wheels(&mut self, h: Handle) -> bool {
+        self.yes(&c::IS_VEHICLE_ON_ALL_WHEELS, &h.0)
+    }
+
+    pub fn settle(&mut self, h: Handle) {
+        self.call(&c::SET_VEHICLE_ON_GROUND, &[h.0[0], h.0[1], 0, 0, 0]);
+    }
+
+    /// Holds a button of the game down, this frame.
+    #[cfg(feature = "auto")]
+    pub fn press(&mut self, name: &str) {
+        self.call(&c::SET_CONTROL_VALUE, &[0, joaat(name) as u64, f(1.0)]);
+    }
+
+    #[cfg(feature = "auto")]
+    pub fn draw_gun(&mut self, h: Handle, gun: u32) {
+        self.call(&c::SET_CURRENT_PED_WEAPON, &[h.0[0], h.0[1], gun as u64, 1, 0, 0, 0, 0]);
     }
 
     /// Straight into the melee task, with a first action when one is known.

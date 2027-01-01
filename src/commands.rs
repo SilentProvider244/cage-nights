@@ -95,6 +95,12 @@ pub const SET_PED_SWEAT: Cmd = Cmd { name: "PED::SET_PED_SWEAT", hash: 0xA69C82E
 pub const CLEAR_PED_BLOOD_DAMAGE: Cmd = Cmd { name: "PED::CLEAR_PED_BLOOD_DAMAGE", hash: 0x5A5BA7E8701DD98A, cells: 2 };
 pub const CLEAR_PED_SWEAT: Cmd = Cmd { name: "PED::_CLEAR_PED_SWEAT", hash: 0xEBD9415696ACCF5C, cells: 2 };
 pub const IS_BLOODY: Cmd = Cmd { name: "PED::_IS_BLOODY", hash: 0xE63EAC6E775AA9B4, cells: 2 };
+pub const GET_DEFAULT_UNARMED: Cmd = Cmd { name: "WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH", hash: 0x12D191DEF700EF66, cells: 2 };
+pub const IS_POSITION_OCCUPIED: Cmd = Cmd { name: "MISC::IS_POSITION_OCCUPIED", hash: 0xBC7CEFEA7DA35C12, cells: 11 };
+pub const SET_VEHICLE_ON_GROUND: Cmd = Cmd { name: "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", hash: 0xFE1F80AD8D9CCCDA, cells: 5 };
+pub const IS_VEHICLE_ON_ALL_WHEELS: Cmd = Cmd { name: "VEHICLE::IS_VEHICLE_ON_ALL_WHEELS", hash: 0xD69AB11FF2A2EE6A, cells: 2 };
+#[cfg(feature = "auto")]
+pub const SET_CONTROL_VALUE: Cmd = Cmd { name: "PAD::SET_CONTROL_VALUE_NEXT_FRAME", hash: 0x045C4FA1175DA798, cells: 3 };
 pub const VISE_PHONE_NOTIFY: Cmd = Cmd { name: "VISE::_PHONE_NOTIFY", hash: 0x5649534550484E31, cells: 7 };
 pub const VISE_IS_MISSION_ACTIVE: Cmd = Cmd { name: "VISE::_IS_MISSION_ACTIVE", hash: 0x5649534553544F02, cells: 0 };
 pub const SET_ENTITY_VISIBLE: Cmd = Cmd { name: "ENTITY::SET_ENTITY_VISIBLE", hash: 0x37B27ED0E86B4B03, cells: 3 };
@@ -250,6 +256,12 @@ pub const ALL: &[&Cmd] = &[
     &CLEAR_PED_BLOOD_DAMAGE,
     &CLEAR_PED_SWEAT,
     &IS_BLOODY,
+    &GET_DEFAULT_UNARMED,
+    &IS_POSITION_OCCUPIED,
+    &SET_VEHICLE_ON_GROUND,
+    &IS_VEHICLE_ON_ALL_WHEELS,
+    #[cfg(feature = "auto")]
+    &SET_CONTROL_VALUE,
     &VISE_PHONE_NOTIFY,
     &VISE_IS_MISSION_ACTIVE,
     &SET_ENTITY_VISIBLE,

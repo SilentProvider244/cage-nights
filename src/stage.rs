@@ -292,6 +292,7 @@ pub struct Stage {
     /// A fight is to be seen on those who had it.
     pub marks: bool,
     sweat_next: f32,
+    stuck_gun: bool,
     bled: bool,
     cars: crate::cars::Cars,
     /// Somebody is near enough to see the light.
@@ -666,7 +667,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, marks: true, sweat_next: 0.0, bled: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            doctor: None, patience: [1.3; 2], went_in: 0, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false, marks: true, sweat_next: 0.0, stuck_gun: false, bled: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -1939,9 +1940,16 @@ impl Stage {
         self.arm_check -= dt;
         if self.arm_check <= 0.0 && let Some(h) = game.player() {
             self.arm_check = 0.1;
-            self.armed = game.armed(h);
+            let had = std::mem::replace(&mut self.armed, game.armed(h));
             if self.armed {
                 game.bare_hands(h);
+                if !had {
+                    self.stuck_gun = false;
+                } else if self.armed_for > 2.0 && !std::mem::replace(&mut self.stuck_gun, true) {
+                    self.notes.push("the weapon does not go away".into());
+                }
+            } else if had {
+                self.notes.push(format!("the weapon is put away, after {:.1} s", self.armed_for));
             }
         }
         self.armed

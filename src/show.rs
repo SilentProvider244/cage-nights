@@ -101,7 +101,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { any_hour: false, voices: true, subtitles: true, texts: true, camera: true, raids: true, limp: true, shirt_off: false, small_crowd: false, cars: true, marks: true, before: BEFORE_YOU, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
+        Self { any_hour: false, voices: true, subtitles: true, texts: true, camera: true, raids: true, limp: true, shirt_off: false, small_crowd: false, cars: false, marks: true, before: BEFORE_YOU, hurt: 1.0, levels: Levels { crowd: 0.6, voice: 1.0, blows: 0.9 } }
     }
 }
 
@@ -390,7 +390,7 @@ pub struct Show {
     looks: [u64; MEN],
     fray: Option<Fray>,
     /// What was in the wallet when the menu opened.
-    cash: Option<i64>,
+    pub(crate) cash: Option<i64>,
     /// Seconds until the bets on two strangers close.
     bets: f32,
     /// The game is paused, and everything here with it.
@@ -2912,8 +2912,10 @@ impl Show {
     // --- four in the cage ---
 
     /// What each of them puts in.
-    fn each(&self) -> i64 {
-        EACH[self.career.tier.min(4) as usize]
+    pub(crate) fn each(&self) -> i64 {
+        // With less in the wallet they play for less.
+        let most = self.career.tier.min(4) as usize;
+        EACH[..=most].iter().rev().copied().find(|e| self.cash.is_none_or(|c| c >= *e)).unwrap_or(EACH[0])
     }
 
     fn rows(&self) -> Vec<Row> {

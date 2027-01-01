@@ -89,6 +89,9 @@ struct World {
     no_copy: bool,
     cars: BTreeSet<u64>,
     bloody: BTreeSet<u64>,
+    /// Cars end up on their roof. Every place for one is taken.
+    tipped: bool,
+    parked_up: bool,
     /// The test build gives orders to the player as well.
     led: bool,
     no_phone: bool,
@@ -158,7 +161,7 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), bloody: BTreeSet::new(), led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), bloody: BTreeSet::new(), tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
             blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
@@ -438,6 +441,12 @@ impl Backend for Fake {
             unsafe { write(a[2], 0, g); write(a[3], 0, [0f32, 0.0, 1.0, 0.0]) };
             return one(1);
         }
+        if is(&c::IS_POSITION_OCCUPIED) {
+            if !(0.5..10.0).contains(&fl(a[2])) { w.bad("occupied by how much".into()); }
+            return one(w.parked_up as u64);
+        }
+        #[cfg(feature = "auto")]
+        if is(&c::SET_CONTROL_VALUE) { return one(1); }
         if is(&c::IS_POINT_ON_ROAD) { return one(0); }
         if is(&c::VISE_CREATE_PED) || is(&c::VISE_CREATE_OBJECT) {
             let object = is(&c::VISE_CREATE_OBJECT);
@@ -663,6 +672,9 @@ impl Backend for Fake {
         else if is(&c::CLEAR_PED_BLOOD_DAMAGE) { w.bloody.remove(&id); one(0) }
         else if is(&c::CLEAR_PED_SWEAT) { one(0) }
         else if is(&c::IS_BLOODY) { one(w.bloody.contains(&id) as u64) }
+        else if is(&c::GET_DEFAULT_UNARMED) { one(0x5595_784F) }
+        else if is(&c::SET_VEHICLE_ON_GROUND) { one(1) }
+        else if is(&c::IS_VEHICLE_ON_ALL_WHEELS) { one(!w.tipped as u64) }
         else if is(&c::IS_PED_MALE) { one(!w.woman as u64) }
         else if is(&c::GET_ITEMSLOT_KIT_FOR_PED) { one(w.clothes.get(&(a[2] as u32)).copied().unwrap_or(0) as u64) }
         else if is(&c::REMOVE_OUTFIT_KIT_FROM_PED) {
@@ -761,8 +773,9 @@ impl Backend for Fake {
             one(0)
         }
         else if is(&c::SET_CURRENT_PED_WEAPON) {
-            if id == ME { w.gun = false; }
-            if a[2] as u32 != joaat("WEAPON_UNARMED") { w.bad("weapon".into()); }
+            // A name the game does not know changes nothing.
+            if id == ME { w.gun = a[2] as u32 != 0x5595_784F; }
+            if a[2] as u32 != 0x5595_784F && cfg!(not(feature = "auto")) { w.bad("weapon".into()); }
             one(0)
         }
         else if [&c::SET_PED_COMBAT_MOVEMENT, &c::SET_PED_COMBAT_ABILITY, &c::SET_PED_COMBAT_RANGE, &c::SET_PED_DIES_WHEN_INJURED, &c::SET_PED_CAN_RAGDOLL, &c::SET_PED_DROPS_WEAPONS_WHEN_DEAD, &c::CONCEAL_PED_WEAPON, &c::SET_ENTITY_CAN_BE_DAMAGED, &c::SET_ENTITY_TARGETTABLE, &c::GET_PED_RELATIONSHIP_GROUP_HASH, &c::SET_PED_RELATIONSHIP_GROUP_HASH, &c::SET_SHOULD_ENTITY_BE_TARGETTABLE, &c::SET_PED_CAN_BE_INCAPACITATED, &c::SET_PED_COMBAT_ATTRIBUTES, &c::SET_PED_FLEE_ATTRIBUTES, &c::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &c::SET_PED_KEEP_TASK, &c::SET_PED_MELEE_ONLY].iter().any(|x| is(x)) {
@@ -2954,6 +2967,34 @@ fn it_plays_by_itself() {
     let told: Vec<_> = r.show.log.iter().filter(|l| l.starts_with("[TEST]")).collect();
     println!("{told:#?}");
     assert!(told.iter().any(|l| l.contains("fertig")) && !told.iter().any(|l| l.contains("FEHLER")));
+}
+
+/// One on its roof beside the cage, as seen in the real game: never again.
+#[test]
+fn no_car_lies_on_its_roof() {
+    for taken in [false, true] {
+        let mut r = Rig::new(&format!("roof{taken}"));
+        r.set.cars = true;
+        (r.w.borrow_mut().tipped, r.w.borrow_mut().parked_up) = (!taken, taken);
+        at_crane(&mut r, 1);
+        r.until("the cage", 20.0, |s| s.busy());
+        r.run(12.0);
+        let log = r.show.log.join("\n");
+        assert!(r.w.borrow().cars.is_empty() && log.contains("a car is taken away") != taken, "{log}");
+        r.w.borrow_mut().me().at[0] += 900.0;
+        r.clean("roof");
+    }
+}
+
+/// Four in the cage has to be open to somebody with little money, too.
+#[test]
+fn four_cost_what_is_in_the_wallet() {
+    let mut r = Rig::new("four-poor");
+    r.show.career.tier = 3;
+    for (cash, each) in [(358, 250), (100, 100), (20, 100), (5000, 1000)] {
+        r.show.cash = Some(cash);
+        assert_eq!(r.show.each(), each, "{cash} in the wallet");
+    }
 }
 
 /// Cars come where there is room, and go with the cage, also when it goes before they are there.

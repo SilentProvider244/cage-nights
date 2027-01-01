@@ -77,6 +77,11 @@ impl Show {
                 }
                 a.cash = self.game.cash();
                 self.test(format!("Schritt {what}, {:?} in der Tasche, {:?}", a.cash, self.stage.count()));
+                // Comes with a gun in the hand: the mod has to put it away.
+                if what == "main" {
+                    self.game.draw_gun(me, 0x78F7_8BAD);
+                    self.test(format!("kommt bewaffnet: {}", self.game.armed(me)));
+                }
                 if what == "doctor" {
                     let body = self.me();
                     self.career.injure(&body);
@@ -90,13 +95,14 @@ impl Show {
         }
         let what = a.now.unwrap_or("");
         set.shirt_off = what == "shirt";
+        (set.cars, set.camera) = (true, true);
         a.t += dt;
         a.button -= dt;
         let busy = !matches!(self.mode, Mode::Open | Mode::Idle) && !self.side;
         a.begun |= matches!(self.mode, Mode::Fight | Mode::Four | Mode::Raid { .. }) && !self.side;
         // Over when the cage stands open again, or the money changed hands at the doctor's.
         let over = if what == "doctor" { self.career.injury(&self.me()) == 0 } else { a.begun && !busy };
-        if over || a.t > PATIENCE {
+        if over || a.t > PATIENCE || !a.begun && what != "doctor" && a.t > 45.0 {
             let now = self.game.cash();
             let result = if over { "OK" } else { "FEHLER, Zeit um" };
             self.test(format!("{result} {what}: {:.0} s, Geld {:?} -> {now:?}, geschuldet {}, Treffer {}, davon nachgeholfen {}, Ende {:?}, Modus {:?}", a.t, a.cash, self.career.owed, a.felt, a.helped, self.last_end, self.mode));
@@ -316,31 +322,32 @@ impl Show {
         }
         // No order to fight: the game draws the best gun for that.
         if far > 1.7 {
-            if a.step <= 0.0 && let Some(to) = self.game.position(foe) {
+            if (a.step <= 0.0 || a.step < -50.0) && let Some(to) = self.game.position(foe) {
                 a.step = 0.6;
                 self.game.walk(me, to, 2.0, 1500);
             }
             return;
         }
-        if a.step <= 0.0 {
-            a.step = 3.0;
-            self.game.into_melee(me, foe, 0);
+        // In reach: lets go of the walk, and hits with the button like anybody would.
+        if a.step > -50.0 {
+            a.step = -60.0;
+            self.game.stop_tasks(me);
+        }
+        if a.punch > 0.45 {
+            self.game.press("INPUT_MELEE_ATTACK");
         }
         if a.punch > 0.0 {
             return;
         }
-        a.punch = 0.85;
+        a.punch = 0.6;
         let before = self.bout.as_ref().map(|b| b.c[0].landed).or(self.fray.as_ref().map(|f| f.m[0].landed)).unwrap_or(0);
-        let moves = if self.career.player_moves.is_empty() { self.career.moves.clone() } else { self.career.player_moves.clone() };
-        let taken = !moves.is_empty() && self.game.strike(me, moves[self.rng.below(moves.len())]);
-        // Close by for a while, and nothing has landed.
-        a.dry = if before > a.felt { 0.0 } else { a.dry + 0.85 };
+        a.dry = if before > a.felt { 0.0 } else { a.dry + 0.6 };
         a.felt = before;
         // The body of the player may not take orders. Then the blow is given to the other one, and it is said so.
-        if a.dry > 4.0 || a.helped > 0 {
+        if a.dry > 12.0 || a.helped > 0 {
             a.helped += 1;
             if a.helped == 1 {
-                self.test(format!("eigene Treffer kommen nicht an (Schlagbefehl angenommen: {taken}): der Schaden wird direkt gegeben"));
+                self.test("eigene Treffer kommen nicht an (Taste gedrückt): der Schaden wird direkt gegeben".into());
             }
             self.game.nick(foe, me, 10);
         }
