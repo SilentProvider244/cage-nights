@@ -120,6 +120,10 @@ struct World {
     haunted: bool,
     /// The player holds a gun.
     gun: bool,
+    /// Everybody carries a gun and draws it as soon as they have nothing to do.
+    armed_men: bool,
+    drawn: BTreeSet<u64>,
+    disarmed: BTreeSet<u64>,
     /// The fists are locked this frame, and how many punches that stopped.
     no_punch: bool,
     held_back: u32,
@@ -172,7 +176,7 @@ impl World {
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
             things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), traffic: BTreeMap::new(), last_car: 0, marked_car: 0, no_parking: false, tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
-            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, shadowless: 0, friends: false, hates: 0, dimmed: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
+            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, armed_men: false, drawn: BTreeSet::new(), disarmed: BTreeSet::new(), no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, shadowless: 0, friends: false, hates: 0, dimmed: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
     }
@@ -734,7 +738,13 @@ impl Backend for Fake {
             one(0)
         }
         else if is(&c::GET_INTERIOR_FROM_ENTITY) { one(0) }
-        else if is(&c::IS_PED_ARMED) { one((id == ME && w.gun) as u64) }
+        else if is(&c::IS_PED_ARMED) { one((id == ME && w.gun || w.drawn.contains(&id)) as u64) }
+        else if is(&c::REMOVE_PED_WEAPONS) {
+            if id == ME { w.bad("the player's own weapons".into()); }
+            w.drawn.remove(&id);
+            w.disarmed.insert(id);
+            one(0)
+        }
         else if is(&c::IS_PED_IN_MELEE_COMBAT) { one((w.haunted || matches!(t.task, Task::Fight(_))) as u64) }
         else if is(&c::IS_PED_PERFORMING_MELEE_ACTION) {
             if w.hangs && id != ME && t.since < 90.0 && t.swing.is_none() && matches!(t.task, Task::Fight(_)) { return one((a[3] == 0 && a[2] as u32 == 1) as u64); }
@@ -802,6 +812,7 @@ impl Backend for Fake {
             t.task = Task::None;
             t.swing = None;
             t.cold &= !w.haunted;
+            if w.armed_men && id != ME && !w.disarmed.contains(&id) { w.drawn.insert(id); }
             if is(&c::CLEAR_PED_TASKS_IMMEDIATELY) {
                 if t.limp > 0.0 || t.rising > 0.0 || t.hit < 2.0 { w.snaps += 1; }
                 (t.limp, t.rising) = (0.0, 0.0);
@@ -812,7 +823,7 @@ impl Backend for Fake {
         }
         else if is(&c::SET_CURRENT_PED_WEAPON) {
             // A name the game does not know changes nothing.
-            if id == ME { w.gun = a[2] as u32 != 0x5595_784F; }
+            if id == ME { w.gun = a[2] as u32 != 0x5595_784F; } else if a[2] as u32 == 0x5595_784F { w.drawn.remove(&id); }
             if a[2] as u32 != 0x5595_784F && cfg!(not(feature = "auto")) { w.bad("weapon".into()); }
             one(0)
         }
@@ -2185,6 +2196,30 @@ fn no_weapon_and_no_police_around_the_cage() {
     r.run(1.0);
     assert_eq!((r.w.borrow().wanted, r.w.borrow().max_wanted), (2, 5));
     r.w.borrow_mut().wanted = 0;
+    assert!(r.w.borrow().wrong.is_empty(), "{:?}", r.w.borrow().wrong);
+}
+
+/// Some people come with a gun in the pocket. It stays out of the cage, also when they are told something new.
+#[test]
+fn nobody_in_the_cage_has_a_gun() {
+    let mut r = Rig::new("pockets");
+    r.w.borrow_mut().armed_men = true;
+    r.bring();
+    r.take(0);
+    r.take(0);
+    r.until("the bout", 90.0, |s| s.fighting());
+    r.run(1.5);
+    let foe = r.w.borrow().things.iter().find(|(i, t)| **i != ME && matches!(t.task, Task::Fight(_))).map(|(i, _)| *i).unwrap();
+    for _ in 0..(20.0 / DT) as u32 {
+        r.run(DT);
+        assert!(!r.w.borrow().drawn.contains(&foe), "the opponent has a gun in the hand");
+    }
+    assert!(r.w.borrow().disarmed.contains(&foe));
+    // And should one turn up anyway.
+    r.w.borrow_mut().drawn.insert(foe);
+    r.run(0.3);
+    assert!(!r.w.borrow().drawn.contains(&foe));
+    assert!(r.show.log.iter().any(|l| l.contains("a fighter drew a weapon")));
     assert!(r.w.borrow().wrong.is_empty(), "{:?}", r.w.borrow().wrong);
 }
 

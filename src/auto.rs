@@ -32,9 +32,8 @@ pub struct Auto {
     cam: Option<u32>,
     /// The longest one that held against a blow.
     best_move: (f32, u32),
-    /// Moves that may be a block, the ones seen, and where the search is.
+    /// Moves that are a block of some kind, and the last one seen.
     list: Vec<u32>,
-    seen: Vec<u32>,
     look: usize,
     frame: Option<std::time::Instant>,
     frames: Vec<f32>,
@@ -60,7 +59,7 @@ impl Default for Auto {
     fn default() -> Self {
         Self {
             todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, no_cage: matches!(PLAN, Some("bench" | "crowd")), frame: None, frames: Vec::new(), running: false, part: 0.0, near: 0.0, reacts: 0.0, starts: 0, far: false, turn: false, key: 0, hits: [0; 3],
-            walked: false, firm: false, cam: None, best_move: (0.0, 0), list: Vec::new(), seen: Vec::new(), look: 0, said: false, seen_at: None, spots: Vec::new(), best: None,
+            walked: false, firm: false, cam: None, best_move: (0.0, 0), list: Vec::new(), look: 0, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
 }
@@ -464,11 +463,12 @@ impl Show {
         }
     }
 
-    /// The player holds the block for half a minute, then hits for a while: which moves does the game use? After that the
-    /// other one is told to do each of them, and a round of hammering at the end gives the numbers.
+    /// The other one is told to do each move that may be a block, seen from the side, and is hit while at it. A round of
+    /// hammering with the best one at the end.
     fn auto_block(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
-        const SEARCH: f32 = 50.0;
-        const EACH: f32 = 3.0;
+        const SHOWN: [u32; 6] = [0x15C2_FE92, 0xA4A8_263A, 0x0098_EEDB, 0x090B_28D9, 0x67D2_AD33, 0x322D_41E9];
+        const EACH: f32 = 4.0;
+        const HAMMER: f32 = 24.0;
         if a.list.is_empty() {
             let path = option_env!("CAGE_LIST").unwrap_or("");
             a.list = std::fs::read(path).unwrap_or_default().chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
@@ -478,89 +478,76 @@ impl Show {
             self.test(format!("Blocken: {} Bewegungen zur Auswahl", a.list.len()));
         }
         a.part += dt;
-        let heal = |b: &mut crate::logic::bout::Bout| {
-            b.c[0].hp = b.c[0].max;
-            b.c[1].hp = b.c[1].max;
-        };
-        if a.part < SEARCH {
-            self.bout.as_mut().map(heal);
-            let blocks = a.part < SEARCH * 0.6;
-            if blocks {
-                self.game.press("INPUT_MELEE_BLOCK");
-            } else if a.punch <= 0.0 {
-                a.punch = 0.7;
-            } else if a.punch > 0.5 {
-                self.game.press("INPUT_MELEE_ATTACK_LIGHT");
+        // From the side where there is more room, so that the player is not in the way.
+        if let Some((m, h)) = self.game.position(me).zip(self.game.position(foe)) {
+            let d = [(m[0] - h[0]) / far.max(0.3), (m[1] - h[1]) / far.max(0.3)];
+            let middle = self.stage.ring.map_or(h, |r| r.centre);
+            let side = if (middle[0] - h[0]) * -d[1] + (middle[1] - h[1]) * d[0] < 0.0 { -1.0 } else { 1.0 };
+            let from = [h[0] - d[1] * side * 1.9 + d[0] * 0.5, h[1] + d[0] * side * 1.9 + d[1] * 0.5, h[2] + 0.55];
+            let to = [h[0] + d[0] * 0.3, h[1] + d[1] * 0.3, h[2] + 0.35];
+            match a.cam {
+                None => a.cam = self.game.camera(from, to, 50.0),
+                Some(id) => self.game.aim_camera(id, from, to),
             }
-            if far > 1.6 && a.step <= 0.0 && !blocks && let Some(to) = self.game.position(foe) {
-                a.step = 0.6;
-                self.game.walk(me, to, 2.0, 900);
-            }
-            // So many a frame, for both of them.
-            for _ in 0..160 {
-                let move_ = a.list[a.look % a.list.len()];
-                a.look += 1;
-                for (who, h) in [("Figur", me), ("Gegner", foe)] {
-                    if !a.seen.contains(&move_) && self.game.performs(h, move_) {
-                        a.seen.push(move_);
-                        let (blow, react) = self.game.melee(h);
-                        self.test(format!("Bewegung {move_:08X}: {who} bei {:.1} s, Blocktaste {blocks}, Schlag {blow}, Abwehr {react}", a.part));
-                    }
-                }
-            }
-            return;
         }
-        let n = a.seen.len().min(10);
-        let k = ((a.part - SEARCH) / EACH) as usize;
-        let t = (a.part - SEARCH) % EACH;
-        if k < n {
-            self.bout.as_mut().map(heal);
+        // What the game itself lets them do.
+        for k in 0..a.list.len() {
+            let move_ = a.list[k];
+            if self.game.performs(foe, move_) && a.look != k + 1 {
+                a.look = k + 1;
+                self.test(format!("Gegner macht {move_:08X} bei {:.1} s", a.part));
+            }
+        }
+        if far > 1.6 && a.step <= 0.0 && let Some(to) = self.game.position(foe) {
+            a.step = 0.6;
+            self.game.walk(me, to, 2.0, 900);
+        }
+        let k = (a.part / EACH) as usize;
+        let t = a.part % EACH;
+        if k < SHOWN.len() {
+            if let Some(b) = self.bout.as_mut() {
+                (b.c[0].hp, b.c[1].hp) = (b.c[0].max, b.c[1].max);
+            }
             self.stage.mute = true;
-            let move_ = a.seen[k];
+            let move_ = SHOWN[k];
             let passed = |x: f32| t >= x && t - dt < x;
-            if passed(0.1) {
+            if passed(1.0) {
                 self.game.stop_tasks(foe);
                 (a.near, a.reacts) = (0.0, 0.0);
+                self.test(format!("Zeige {move_:08X}"));
             }
-            if passed(0.2) {
+            if passed(1.1) {
                 self.game.into_melee(foe, me, move_);
             }
-            if passed(0.9) {
-                self.game.nick(foe, me, 10);
+            if passed(1.5) || passed(2.2) {
+                self.game.press("INPUT_MELEE_ATTACK_LIGHT");
             }
-            if self.game.performs(foe, move_) {
+            if t > 1.1 && self.game.performs(foe, move_) {
                 a.near += dt;
-                a.reacts += if t > 0.95 { dt } else { 0.0 };
-            }
-            if t + dt >= EACH {
+                a.reacts += if t > 1.5 { dt } else { 0.0 };
                 if a.reacts > a.best_move.0 {
                     a.best_move = (a.reacts, move_);
                 }
-                self.test(format!("Gegner soll {move_:08X}: {:.2} s gesehen, davon {:.2} s nach einem Treffer, Abstand {far:.1}", a.near, a.reacts));
+            }
+            if passed(3.8) {
+                self.test(format!("Gezeigt {move_:08X}: {:.2} s gesehen, davon {:.2} s nach dem Schlag, Abstand {far:.1}", a.near, a.reacts));
             }
             return;
         }
-        // The round of hammering.
         self.stage.mute = false;
-        let since = a.part - SEARCH - n as f32 * EACH;
+        let since = a.part - SHOWN.len() as f32 * EACH;
         if since - dt <= 0.0 {
             self.stage.try_block = a.best_move.1;
             self.test(format!("Dauerschläge beginnen, als Block gezeigt: {:08X}, hielt {:.2} s", a.best_move.1, a.best_move.0));
-            a.hits = [0; 3];
         }
         let Some(b) = self.bout.as_ref() else { return };
-        if since > 45.0 || b.over().is_some() {
+        if since > HAMMER || b.over().is_some() {
             self.test(format!("Zahlen nach {since:.0} s: Figur {} Treffer, Gegner {} Schläge, {} Treffer, {} Befehle, {} überhört, Leben {:.0} / {:.0}", b.c[0].landed, b.c[1].thrown, b.c[1].landed, b.c[1].ordered, b.c[1].refused, b.c[0].hp, b.c[1].hp));
             self.test("FERTIG".into());
             a.part = f32::MIN;
             return;
         }
-        if far > 1.6 {
-            if a.step <= 0.0 && let Some(to) = self.game.position(foe) {
-                a.step = 0.6;
-                self.game.walk(me, to, 2.0, 900);
-            }
-        } else if a.punch <= 0.0 && !b.fists_rest() {
+        if far <= 1.6 && a.punch <= 0.0 && !b.fists_rest() {
             a.punch = 0.65;
             self.game.press("INPUT_MELEE_ATTACK_LIGHT");
             self.game.nick(foe, me, 10);

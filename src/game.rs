@@ -701,8 +701,20 @@ impl Game {
         self.call(&c::SET_PED_COMBAT_ABILITY, &[a, b, 2]);
         self.go_for_it(h);
         self.call(&c::SET_PED_DROPS_WEAPONS_WHEN_DEAD, &[a, b, 0, 0]);
-        self.bare_hands(h);
+        self.disarm(h);
         self.call(&c::CONCEAL_PED_WEAPON, &[a, b, 1]);
+    }
+
+    /// Nothing in the hand and nothing in the pocket: whoever only holds no gun draws it in the middle of a fight. What the
+    /// player owns is theirs.
+    pub fn disarm(&mut self, h: Handle) {
+        self.bare_hands(h);
+        if self.player() == Some(h) {
+            return;
+        }
+        for carried in 1..=5 {
+            self.call(&c::REMOVE_PED_WEAPONS, &[h.0[0], h.0[1], carried]);
+        }
     }
 
     /// Walks up to the opponent instead of waiting for them.

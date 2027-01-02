@@ -16,8 +16,8 @@ pub const BOARDS: [u64; 4] = [0x9AA1_5794_AA59_AB98, 0x10A4_08AE_1C50_C8B9, 0x73
 pub const HOST: u64 = 0x83A3_FD67_BAE4_C21F;
 /// Hospital staff with a second job.
 pub const DOCTORS: [u64; 2] = [0x7462_BBDC_EB2B_8C3B, 0x8EB4_DCF5_D5E5_A2D4];
-/// What Crane has on in his picture. Not known yet: 0.
-const LOOK: u32 = 0;
+/// What Crane has on in his picture. The face comes with it.
+const LOOK: u32 = 0x4D85_D5C8;
 /// How long the camera looks at the two before the bell.
 pub const OPENING: f32 = 4.6;
 /// Height, range and strength of the light at every lamp, range and strength of the one over the cage.
@@ -342,6 +342,7 @@ pub struct Stage {
     stars: i32,
     armed: bool,
     arm_check: f32,
+    men_check: f32,
     armed_for: f32,
     flee_check: f32,
     sent_in: u32,
@@ -760,7 +761,7 @@ impl Stage {
             light_told: 20.0,
             dimmed: Vec::new(),
             lights: Vec::new(),
-            room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
+            room: Default::default(), to_park: None, stuck_gun: false, cars: Default::default(), lit: false, lamps: false, stars: 5, armed: false, arm_check: 0.0, men_check: 0.0, armed_for: 0.0, flee_check: 0.0, sent_in: 0, fence: Vec::new(), gate: None, corners: [0.0; MEN], waited: 0.0, show_again: 0.0, looked: false, jobs: VecDeque::new(), late: Vec::new(),
             models: Vec::new(), learner: Learner::default(), law_off: false, rng: Rng::new(seed), lost_jobs: 0, boards: 0, lost_orders: 0, refused: 0, keep_check: 0.0, gone_check: 1.0, gone_for: 0, removed: 0,
         }
     }
@@ -2219,6 +2220,16 @@ impl Stage {
         if self.armed && self.armed_for < 3.0 {
             // The same button shoots. Not for good, should the game ever take fists for a weapon.
             game.no_punch();
+        }
+        self.men_check -= dt;
+        if self.men_check <= 0.0 {
+            self.men_check = 0.1;
+            for h in self.fighters.iter().flatten().map(|p| p.h) {
+                if game.armed(h) {
+                    game.disarm(h);
+                    self.notes.push("a fighter drew a weapon: taken away".into());
+                }
+            }
         }
         self.arm_check -= dt;
         // Looked at in every frame, told again ten times a second.
