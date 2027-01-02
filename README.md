@@ -17,7 +17,7 @@ Illegal cage fights after dark, for GTA VI under [PengVIn](https://pengvin.org).
 
 **Records.** Every fighter has a record, and every bout in the cage counts for it. Winners get stronger, and the odds follow the records. Whoever was beaten up starts the next bout with less on the bar, you as well: yours is back after five minutes, a knockout takes longer.
 
-**How.** Fight with the game's own fists. Both have a bar: turquoise is you, yellow is the other one. They catch some of your blows. Keep hammering, and after three or four quick ones, or a longer series, the other one covers up and hits back: hold the block button then, or take a breath between your punches. On the floor, hammer **E** to get up before ten. A referee keeps the other one off whoever is down. Hitting somebody on the floor costs a warning, then points, then the fight. Leaving the cage for eight seconds loses it. Weapons are put away in the cage and right around it, and the police stay away while you fight. Hip-hop plays from the game's own radio, metal in Survival.
+**How.** Fight with the game's own fists. Both have a bar: turquoise is you, yellow is the other one. They catch some of your blows. Keep hammering, and after three or four quick ones, or a longer series, the other one covers up and hits back: hold the block button then, or take a breath between your punches. On the floor, hammer **E** to get up before ten. A referee keeps the other one off whoever is down. Hitting somebody on the floor costs a warning, then points, then the fight. Leaving the cage for twelve seconds loses it. Weapons are put away in the cage and right around it, and the police stay away while you fight. Hip-hop plays from the game's own radio, metal in Survival.
 
 ![A fight](docs/fight.jpg)
 

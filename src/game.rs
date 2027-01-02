@@ -767,10 +767,6 @@ impl Game {
         self.call(&c::GET_EQUIPPED_OUTFIT, &h.0).map_or(0, |r| r[0] as u32)
     }
 
-    pub fn wear(&mut self, h: Handle, outfit: u32) -> bool {
-        outfit != 0 && self.yes(&c::SET_PRESET_OUTFIT, &[h.0[0], h.0[1], outfit as u64])
-    }
-
     /// Back among their own.
     pub fn among_friends(&mut self, h: Handle) {
         if let Some(own) = self.call(&c::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH, &h.0).map(|r| r[0] as u32).filter(|g| *g != 0) {

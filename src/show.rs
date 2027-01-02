@@ -1340,7 +1340,7 @@ impl Show {
         }
         if !self.caged {
             self.stage.law_back(&mut self.game);
-        } else if self.stage.lawful() && self.game.wanted(h) == 0 {
+        } else if self.stage.swapped(h) || self.stage.lawful() && self.game.wanted(h) == 0 {
             self.stage.enter(&mut self.game);
         }
         if away > if self.venue.is_some() { GONE_AT } else { 60.0 } {
@@ -1984,6 +1984,11 @@ impl Show {
             self.sum_up();
         }
         self.refund();
+        // Between two rounds the pot is there to be taken. Whoever drives off, or has the police after them, takes it along.
+        if self.run.cleared() > 0 && matches!(self.mode, Mode::Menu(Page::Next) | Mode::After { next: Some(Page::Next), .. }) {
+            let sum = self.pay_out();
+            self.note(tr!("{1} Crane pays you the pot, ${2}.", t("Take it and run."), sum), 5.0);
+        }
         self.bout = None;
         self.fray = None;
         self.card = None;
@@ -2490,6 +2495,11 @@ impl Show {
         self.run.beaten
     }
 
+    #[cfg(test)]
+    pub fn rests(&self) -> bool {
+        self.bout.as_ref().is_some_and(Bout::fists_rest)
+    }
+
     /// The clock of a round runs.
     #[cfg(test)]
     pub fn trading(&self) -> bool {
@@ -2726,7 +2736,8 @@ impl Show {
             Plan::Box => 1.3,
             Plan::Press | Plan::AllIn => 0.7,
         });
-        let rest = self.bout.as_ref().is_some_and(Bout::fists_rest);
+        // Asked here: `self.bout` is empty for as long as this goes on.
+        let rest = bout.fists_rest();
         self.stage.fists_rest(&mut self.game, rest, dt);
         let mut look = self.stage.look(&mut self.game, dt);
         look.mash = input.presses.iter().filter(|p| **p == Press::Use).count() as u32;
@@ -2808,7 +2819,7 @@ impl Show {
                 self.stage.arms_up(&mut self.game, s);
                 self.covers += 1;
                 // Said the first time in a fight.
-                if self.covers == 1 && let Some(who) = self.last_foe {
+                if self.covers == 1 && let Some(who) = self.card.as_ref().and_then(|c| c.slots()[1]) {
                     self.note(tr!("{1} covers up. Wait for your opening.", fighters()[who].name), 2.5);
                 }
                 self.log.push(format!("{s:?} covers up for {long:.1} s"));

@@ -104,6 +104,10 @@ struct World {
     faded: bool,
     wanted: i32,
     ignored: bool,
+    /// Whose crimes nobody sees, and who is played when it is not the first one.
+    unseen: BTreeSet<u64>,
+    now: Option<u64>,
+    numb: u32,
     blips: BTreeMap<u32, (V3, bool, String)>,
     /// People who can be seen.
     seen: BTreeSet<u64>,
@@ -122,6 +126,8 @@ struct World {
     gun: bool,
     /// Everybody carries a gun and draws it as soon as they have nothing to do.
     armed_men: bool,
+    /// Nobody ever comes in the clothes that are wanted.
+    always_others: bool,
     drawn: BTreeSet<u64>,
     disarmed: BTreeSet<u64>,
     /// The fists are locked this frame, and how many punches that stopped.
@@ -175,8 +181,8 @@ impl World {
         let strikes = include_bytes!("../data/strikes.bin");
         let pick = |i: usize| u32::from_le_bytes(strikes[i * 4..i * 4 + 4].try_into().unwrap());
         Self {
-            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), traffic: BTreeMap::new(), last_car: 0, marked_car: 0, no_parking: false, tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false,
-            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, armed_men: false, drawn: BTreeSet::new(), disarmed: BTreeSet::new(), no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, shadowless: 0, friends: false, hates: 0, dimmed: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
+            things, next: 100, direct: true, missing: Vec::new(), radios: BTreeSet::new(), stations: BTreeMap::new(), clock: 0.0, tickets: BTreeMap::new(), paused: false, loading: false, dim: false, switching: false, streaming: false, filmed: false, brutal: false, soon: Vec::new(), cash: 5000, hour: 22, letters: Vec::new(), minute: 0, limps: BTreeMap::new(), hands: BTreeMap::new(), given: 0, woman: false, clothes: [("jackets", 5), ("tshirts", 6), ("pants", 7)].map(|(s, k)| (joaat(s), k)).into(), copies: BTreeMap::new(), no_copy: false, cars: BTreeSet::new(), traffic: BTreeMap::new(), last_car: 0, marked_car: 0, no_parking: false, tipped: false, parked_up: false, led: false, no_phone: false, mission: false, vehicle: false, faded: false, wanted: 0, ignored: false, unseen: BTreeSet::new(), now: None, numb: 0,
+            blips: BTreeMap::new(), seen: BTreeSet::new(), hangs: false, godmode: false, moves: vec![pick(700), pick(90), pick(1100)], stubborn: false, stiff: false, haunted: false, gun: false, armed_men: false, always_others: false, drawn: BTreeSet::new(), disarmed: BTreeSet::new(), no_punch: false, held_back: 0, snaps: 0, floors: false, max_wanted: 5, pace: 1.0, cams: BTreeSet::new(), filming: false, guarded: BTreeSet::new(), lamp: 0, shadowless: 0, friends: false, hates: 0, dimmed: 0, pacifist: false, keeps_off: false, blind: false, no_peds: false, no_panels: false,
             wallet_shut: false, slope: false, flaky: 0, calls: 0, requested: BTreeMap::new(), aborted: 0, wrong: Vec::new(), captions: Vec::new(), rng: Rng::new(3),
         }
     }
@@ -409,7 +415,7 @@ impl Backend for Fake {
         let short = cmd.name.split("::").nth(1).unwrap();
 
         // Commands without a person or thing.
-        if is(&c::PLAYER_PED_ID) { return one(if w.things.contains_key(&ME) { ME } else { 0 }); }
+        if is(&c::PLAYER_PED_ID) { if let Some(now) = w.now { return one(now); } return one(if w.things.contains_key(&ME) { ME } else { 0 }); }
         if is(&c::GET_PLAYERS_LAST_VEHICLE) || is(&c::GET_LAST_DRIVEN_VEHICLE) { return Some([w.last_car, 0, 0, 0]); }
         if is(&c::SET_GENERATORS_IN_AREA) { w.no_parking = a[4] == 0; return one(0); }
         if is(&c::GET_ENTITY_POPULATION_TYPE) { let k = w.traffic.get(&a[0]).map_or(7, |t| t.0); return one(k as u64); }
@@ -427,7 +433,7 @@ impl Backend for Fake {
         if w.paused { w.bad(format!("{} while the game is paused", cmd.name)); }
         if is(&c::VISE_IS_MISSION_ACTIVE) { return one(w.mission as u64); }
         if is(&c::DISABLE_INCIDENTS_THIS_FRAME) { return one(0); }
-        if is(&c::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS_FOR_AMBIENT_PEDS_THIS_FRAME) { return one(0); }
+        if is(&c::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS_FOR_AMBIENT_PEDS_THIS_FRAME) { w.numb += 1; return one(0); }
         if is(&c::GET_MAX_WANTED_LEVEL) { return one(w.max_wanted as u64); }
         if is(&c::SET_MAX_WANTED_LEVEL) { w.max_wanted = a[0] as i32; return one(0); }
         if is(&c::DISABLE_CONTROL_ACTION) { if a[0] != 0 || a[2] != 0 { w.bad("control".into()); } w.no_punch |= a[1] == crate::game::joaat("INPUT_MELEE_ATTACK") as u64; return one(0); }
@@ -439,8 +445,7 @@ impl Backend for Fake {
         if is(&c::SET_RELATIONSHIP_BETWEEN_GROUPS) { if a[0] != 5 || a[1] == 0 || a[2] == 0 { w.bad("groups".into()); } w.hates += 1; return one(0); }
         if is(&c::IS_CONTROL_PRESSED) { return one(0); }
         if is(&c::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH) { return one(7); }
-        if is(&c::GET_EQUIPPED_OUTFIT) { return one(5); }
-        if is(&c::SET_PRESET_OUTFIT) { if a[2] == 0 { w.bad("no outfit".into()); } return one(1); }
+        if is(&c::GET_EQUIPPED_OUTFIT) { return one(if w.always_others || a[0] % 5 != 0 { 5 } else { 0x4D85_D5C8 }); }
         if is(&c::SUPPRESS_SHADOW) { if a[2] != 1 { w.bad("shadow".into()); } w.shadowless += 1; return one(0); }
         if is(&c::SET_LIGHTS_INTENSITY) { if fl(a[2]) != 0.0 { w.bad("lamp".into()); } w.dimmed += 1; return one(0); }
         if is(&c::DRAW_LIGHT_WITH_RANGE) { if a[2] != 255 { w.bad("light".into()); } if fl(a[5]) == 14.0 { w.lamp += 1; } return one(0); }
@@ -660,7 +665,7 @@ impl Backend for Fake {
         // From here on the first two cells are a person or thing.
         let id = a[0];
         if is(&c::DOES_ENTITY_EXIST) { return one(w.things.contains_key(&id) as u64); }
-        if is(&c::SET_ALL_PEDS_IGNORE_PED_CRIMES) { w.ignored = a[2] != 0; return one(0); }
+        if is(&c::SET_ALL_PEDS_IGNORE_PED_CRIMES) { if a[2] != 0 { w.unseen.insert(a[0]); } else { w.unseen.remove(&a[0]); } w.ignored = !w.unseen.is_empty(); return one(0); }
         let Some(mut t) = w.things.get(&id).cloned() else {
             if id == 0 { w.bad(format!("{short} on nothing")); }
             return one(0);
@@ -2197,6 +2202,113 @@ fn no_weapon_and_no_police_around_the_cage() {
     assert_eq!((r.w.borrow().wanted, r.w.borrow().max_wanted), (2, 5));
     r.w.borrow_mut().wanted = 0;
     assert!(r.w.borrow().wrong.is_empty(), "{:?}", r.w.borrow().wrong);
+}
+
+/// It is the same man every night, and nobody else is left standing there. Who never comes is not waited for.
+#[test]
+fn crane_is_always_the_same() {
+    for never in [false, true] {
+        let mut r = Rig::new(&format!("same{never}"));
+        r.fights = false;
+        r.w.borrow_mut().always_others = never;
+        let place = &PLACES[1];
+        r.w.borrow_mut().hour = 23;
+        r.w.borrow_mut().me().at = [place.host.0[0] + 1.5, place.host.0[1], place.at[2] + 1.0];
+        r.until("Crane", 90.0, |s| s.hud.wants != Wants::Nothing);
+        r.run(if never { 14.0 } else { 2.5 });
+        let there: Vec<u64> = r.w.borrow().things.iter().filter(|(i, t)| **i != ME && !t.object && flat(t.at, place.host.0) < 1.0).map(|(i, _)| *i).collect();
+        assert_eq!(there.len(), 1, "{there:?}");
+        assert!(never || there[0] % 5 == 0, "somebody else");
+        assert!(r.w.borrow().wrong.is_empty(), "{:?}", r.w.borrow().wrong);
+    }
+}
+
+/// Covered up means covered up: the button does nothing until the answer is through.
+#[test]
+fn nobody_hits_through_a_cover() {
+    let mut r = Rig::new("cover");
+    r.pace = 0.45;
+    r.bring();
+    r.take(0);
+    r.take(0);
+    r.until("the bout", 90.0, |s| s.fighting());
+    let (mut rests, mut dead) = (0, 0);
+    for _ in 0..(60.0 / DT) as u32 {
+        if !r.show.fighting() {
+            break;
+        }
+        let rest = r.show.rests();
+        r.step(&[]);
+        rests += rest as u32;
+        dead += (rest && r.w.borrow().no_punch) as u32;
+    }
+    assert!(rests > 30, "never covered up");
+    assert!(dead * 10 >= rests * 9, "{dead} of {rests} frames");
+}
+
+/// The pot of a cleared round is the player's, also when they leave before they have said so.
+#[test]
+fn a_pot_is_not_lost_on_the_way_out() {
+    for how in ["far", "car", "stars", "mission"] {
+        let mut r = Rig::new(&format!("pot{how}"));
+        r.bring();
+        r.take(1);
+        r.take(0);
+        r.until("the bout", 120.0, |s| s.fighting());
+        r.stays = true;
+        r.show.end_run_with(2, End::Win(Side::A, How::Points));
+        r.until("the choice", 40.0, |s| !s.fighting() && s.hud.menu.is_some());
+        {
+            let mut w = r.w.borrow_mut();
+            match how {
+                "far" => w.me().at[0] += 900.0,
+                "car" => w.vehicle = true,
+                "stars" => w.wanted = 1,
+                _ => w.mission = true,
+            }
+        }
+        r.run(8.0);
+        assert_eq!(r.w.borrow().cash, 5000 - 100 + crate::logic::career::pot(1, false), "{how}\n{}", r.show.log.join("\n"));
+    }
+}
+
+/// Who is played changes at the cage: nobody looks away from the one who was played before.
+#[test]
+fn the_law_follows_whoever_is_played() {
+    let mut r = Rig::new("swap");
+    r.fights = false;
+    at_crane(&mut r, 1);
+    r.run(1.0);
+    assert!(r.w.borrow().unseen.contains(&ME));
+    {
+        let mut w = r.w.borrow_mut();
+        let other = w.things[&ME].clone();
+        w.next += 1;
+        let id = w.next;
+        w.things.insert(id, other);
+        w.now = Some(id);
+    }
+    r.run(1.0);
+    let w = r.w.borrow();
+    assert_eq!(w.unseen.iter().copied().collect::<Vec<_>>(), vec![w.now.unwrap()]);
+}
+
+/// Two strangers box at the cage: that is no reason for the town to look away from everything else.
+#[test]
+fn the_town_only_looks_away_close_to_the_cage() {
+    let mut r = Rig::new("town");
+    r.fights = false;
+    at_crane(&mut r, 1);
+    r.until("two strangers", 120.0, |s| s.boxers() == 2);
+    let host = PLACES[1].host.0;
+    for (far, numb) in [(60.0, true), (150.0, false)] {
+        r.w.borrow_mut().me().at = [host[0] + far, host[1], host[2] + 1.0];
+        r.run(0.5);
+        r.w.borrow_mut().numb = 0;
+        r.run(1.0);
+        assert!(r.show.boxers() == 2);
+        assert_eq!(r.w.borrow().numb > 0, numb, "{far} m");
+    }
 }
 
 /// Some people come with a gun in the pocket. It stays out of the cage, also when they are told something new.

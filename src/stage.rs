@@ -18,6 +18,10 @@ pub const HOST: u64 = 0x83A3_FD67_BAE4_C21F;
 pub const DOCTORS: [u64; 2] = [0x7462_BBDC_EB2B_8C3B, 0x8EB4_DCF5_D5E5_A2D4];
 /// What Crane has on in his picture. The face comes with it.
 const LOOK: u32 = 0x4D85_D5C8;
+/// So close to a cage nobody in the street minds the two in there.
+const ABOUT: f32 = 90.0;
+/// So many are looked at. The last one stays, whoever he is.
+const CRANES: u32 = 40;
 /// How long the camera looks at the two before the bell.
 pub const OPENING: f32 = 4.6;
 /// Height, range and strength of the light at every lamp, range and strength of the one over the cage.
@@ -261,6 +265,8 @@ pub struct Stage {
     /// On their way out of the cage, and how long already.
     leaving: Vec<(Person, f32)>,
     host: Option<Handle>,
+    /// How many came for Crane tonight.
+    cranes: u32,
     doctor: Option<Handle>,
     /// How the two throw their hands.
     hands: [Option<&'static str>; MEN],
@@ -742,7 +748,7 @@ fn sense(game: &mut Game, p: &mut Person, dt: f32, eye: &Eye, seen: &mut crate::
 impl Stage {
     pub fn new(seed: u64) -> Self {
         Self {
-            doctor: None, patience: [1.3; 2], went_in: 0, slips: None, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false,
+            doctor: None, patience: [1.3; 2], went_in: 0, slips: None, hands: [None; MEN], panic: None, four: false, ring: None, notes: Vec::new(), player: None, fighters: [None; MEN], you: None, leaving: Vec::new(), host: None, cranes: 0, post: ([0.0; 3], 0.0, 0.0), referee: None, referee_next: 0.0, ref_out: None, ref_look: None, crowd: Vec::new(), wild: 0.0, everybody: false, films: Vec::new(), idle: 0.0, speakers: Vec::new(), radio_next: 0.0, song: HIP_HOP, asked: ("", 0), shot: None, slow: None, ways: [(0, 0); 2], live: false, small: false, parking: false,
             #[cfg(feature = "auto")]
             no_light: false,
             #[cfg(feature = "auto")]
@@ -840,6 +846,7 @@ impl Stage {
         }
         if let Some(p) = place {
             self.want(game, HOST);
+            self.cranes = 0;
             self.jobs.push_back(job(What::Host, HOST, standing(p.host.0), p.host.1));
             // The doctor stands two steps from Crane, where nothing else does.
             let free = |at: V3| flat(at, centre) > POST + 0.9 && p.things.iter().all(|t| flat(t.1, at) > 1.1);
@@ -967,6 +974,11 @@ impl Stage {
     /// The player deals with the cage now: noted as they are, and the police look away.
     pub fn enter(&mut self, game: &mut Game) {
         let Some(h) = game.player() else { return };
+        // Jason went in, and now it is Lucia, or the other way round.
+        if let Some(before) = self.player.map(|p| p.h).filter(|b| self.law_off && *b != h) {
+            game.blind_eye(before, false);
+            game.blind_eye(h, true);
+        }
         self.player = Some(Player { h, health: game.health(h).max(1) });
         if !self.law_off {
             game.blind_eye(h, true);
@@ -998,6 +1010,11 @@ impl Stage {
         self.for_four(game, false);
         self.swing_gate(true);
         self.law_back(game);
+    }
+
+    /// Somebody else is played now than the one the police look away from.
+    pub fn swapped(&self, h: Handle) -> bool {
+        self.law_off && self.player.is_some_and(|p| p.h != h)
     }
 
     /// The police still care about what happens here.
@@ -1362,13 +1379,22 @@ impl Stage {
                 }
             }
             What::Host => {
+                // The same man every night, as he is in the phone. The game draws his face and clothes out of a dozen and lets
+                // nobody choose, so the others are sent away before they are seen.
+                let came = game.outfit(h);
+                self.cranes += 1;
+                if came != LOOK && self.cranes < CRANES {
+                    game.delete_ped(h);
+                    let mut next = Job { t: 0.0, asked: false, tries: 0, ticket: None, got: None, ..job.clone() };
+                    next.before.push(h);
+                    self.jobs.push_front(next);
+                    return;
+                }
+                self.notes.push(format!("Crane came in {came:08X}, number {} to turn up", self.cranes));
                 game.calm(h);
                 game.neutral(h, self.player.map(|p| p.h));
                 game.place(h, job.at, job.heading);
                 game.scenario(h, "stand_armscrossed");
-                // The same man every night, as he is in the phone. He comes in what the game gives him otherwise.
-                let (came, wears) = (game.outfit(h), LOOK != 0 && game.wear(h, LOOK));
-                self.notes.push(format!("Crane came in {came:08X}, told to wear {LOOK:08X}: {wears}"));
                 self.host = Some(h);
                 self.post = (job.at, job.heading, 0.0);
             }
@@ -1421,17 +1447,6 @@ impl Stage {
     #[cfg(feature = "auto")]
     pub fn crane_himself(&self) -> Option<Handle> {
         self.host
-    }
-
-    /// Another one of him, in whatever the game gives him this time.
-    #[cfg(feature = "auto")]
-    pub fn another_crane(&mut self, game: &mut Game) -> Option<V3> {
-        let (at, way, _) = self.post;
-        if let Some(h) = self.host.take() {
-            game.delete_ped(h);
-        }
-        self.jobs.push_back(Job { what: What::Host, model: HOST, at, heading: way, t: 0.0, asked: false, before: Vec::new(), tries: 0, ticket: None, got: None });
-        Some(at)
     }
 
     pub fn crane(&self, game: &mut Game) -> Option<V3> {
@@ -1892,7 +1907,9 @@ impl Stage {
     }
 
     fn hold_all(&mut self, game: &mut Game, dt: f32) {
-        if self.law_off || self.fighters.iter().any(Option::is_some) {
+        // For the whole town, so only while the player is about: further off a shot is a shot.
+        let about = |game: &mut Game, s: &Self| game.player().and_then(|h| game.position(h)).zip(s.ring).is_some_and(|(p, r)| flat(p, r.centre) < ABOUT);
+        if self.law_off || self.fighters.iter().any(Option::is_some) && about(game, self) {
             game.no_incidents_now();
             game.street_stays_calm();
         }

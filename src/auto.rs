@@ -30,11 +30,6 @@ pub struct Auto {
     pub firm: bool,
     /// The camera in front of Crane.
     cam: Option<u32>,
-    /// The longest one that held against a blow.
-    best_move: (f32, u32),
-    /// Moves that are a block of some kind, and the last one seen.
-    list: Vec<u32>,
-    look: usize,
     frame: Option<std::time::Instant>,
     frames: Vec<f32>,
     running: bool,
@@ -59,7 +54,7 @@ impl Default for Auto {
     fn default() -> Self {
         Self {
             todo: PLAN.unwrap_or("main").split_whitespace().rev().collect(), now: None, t: 0.0, button: 0.0, step: 0.0, punch: 0.0, cash: None, begun: false, felt: 0, fights: 0.0, helped: 0, dry: 0.0, drawn: 0, no_cage: matches!(PLAN, Some("bench" | "crowd")), frame: None, frames: Vec::new(), running: false, part: 0.0, near: 0.0, reacts: 0.0, starts: 0, far: false, turn: false, key: 0, hits: [0; 3],
-            walked: false, firm: false, cam: None, best_move: (0.0, 0), list: Vec::new(), look: 0, said: false, seen_at: None, spots: Vec::new(), best: None,
+            walked: false, firm: false, cam: None, said: false, seen_at: None, spots: Vec::new(), best: None,
         }
     }
 }
@@ -149,27 +144,6 @@ impl Show {
         if what == "firm" {
             a.firm = true;
             self.side_wait = self.side_wait.min(1.0);
-            // Crane ten times over: what he comes in, and a picture of it every time.
-            if let Some(h) = self.stage.crane_himself() && a.t > 3.0 && a.key < 10 {
-                let (at, way) = (self.game.position(h).unwrap_or_default(), self.game.heading(h));
-                let (head, from) = ([at[0], at[1], at[2] + 0.66], [at[0] - way.sin() * 1.1, at[1] + way.cos() * 1.1, at[2] + 0.70]);
-                match a.cam {
-                    None => a.cam = self.game.camera(from, head, 32.0),
-                    Some(id) => self.game.aim_camera(id, from, head),
-                }
-                self.game.shine([from[0], from[1], from[2] + 0.4], 4.0, 6.0);
-                a.near += dt;
-                if a.near > 3.2 {
-                    (a.near, a.key) = (0.0, a.key + 1);
-                    let outfit = self.game.outfit(h);
-                    self.test(format!("Crane {}: trägt {outfit:08X}", a.key));
-                    if a.key < 10 {
-                        self.stage.another_crane(&mut self.game);
-                    } else if let Some(id) = a.cam.take() {
-                        self.game.end_camera(id);
-                    }
-                }
-            }
             // Three kinds of light while the player stands outside.
             let light = [None, Some([3.6, 22.0, 400.0, 11.0, 600.0]), Some([3.6, 24.0, 600.0, 10.0, 400.0])][((a.t - 38.0) / 5.0).clamp(0.0, 2.0) as usize];
             if self.stage.try_light != light {
@@ -463,94 +437,38 @@ impl Show {
         }
     }
 
-    /// The other one is told to do each move that may be a block, seen from the side, and is hit while at it. A round of
-    /// hammering with the best one at the end.
+    /// Fifty seconds of hammering, as somebody does it who never lets go of the button, also while the other one covers up.
     fn auto_block(&mut self, a: &mut Auto, me: Handle, foe: Handle, far: f32, dt: f32) {
-        const SHOWN: [u32; 6] = [0x15C2_FE92, 0xA4A8_263A, 0x0098_EEDB, 0x090B_28D9, 0x67D2_AD33, 0x322D_41E9];
-        const EACH: f32 = 4.0;
-        const HAMMER: f32 = 24.0;
-        if a.list.is_empty() {
-            let path = option_env!("CAGE_LIST").unwrap_or("");
-            a.list = std::fs::read(path).unwrap_or_default().chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-            if a.list.is_empty() {
-                a.list = vec![1];
-            }
-            self.test(format!("Blocken: {} Bewegungen zur Auswahl", a.list.len()));
-        }
+        const HAMMER: f32 = 50.0;
         a.part += dt;
-        // From the side where there is more room, so that the player is not in the way.
-        if let Some((m, h)) = self.game.position(me).zip(self.game.position(foe)) {
-            let d = [(m[0] - h[0]) / far.max(0.3), (m[1] - h[1]) / far.max(0.3)];
-            let middle = self.stage.ring.map_or(h, |r| r.centre);
-            let side = if (middle[0] - h[0]) * -d[1] + (middle[1] - h[1]) * d[0] < 0.0 { -1.0 } else { 1.0 };
-            let from = [h[0] - d[1] * side * 1.9 + d[0] * 0.5, h[1] + d[0] * side * 1.9 + d[1] * 0.5, h[2] + 0.55];
-            let to = [h[0] + d[0] * 0.3, h[1] + d[1] * 0.3, h[2] + 0.35];
-            match a.cam {
-                None => a.cam = self.game.camera(from, to, 50.0),
-                Some(id) => self.game.aim_camera(id, from, to),
-            }
-        }
-        // What the game itself lets them do.
-        for k in 0..a.list.len() {
-            let move_ = a.list[k];
-            if self.game.performs(foe, move_) && a.look != k + 1 {
-                a.look = k + 1;
-                self.test(format!("Gegner macht {move_:08X} bei {:.1} s", a.part));
-            }
-        }
         if far > 1.6 && a.step <= 0.0 && let Some(to) = self.game.position(foe) {
             a.step = 0.6;
             self.game.walk(me, to, 2.0, 900);
         }
-        let k = (a.part / EACH) as usize;
-        let t = a.part % EACH;
-        if k < SHOWN.len() {
-            if let Some(b) = self.bout.as_mut() {
-                (b.c[0].hp, b.c[1].hp) = (b.c[0].max, b.c[1].max);
-            }
-            self.stage.mute = true;
-            let move_ = SHOWN[k];
-            let passed = |x: f32| t >= x && t - dt < x;
-            if passed(1.0) {
-                self.game.stop_tasks(foe);
-                (a.near, a.reacts) = (0.0, 0.0);
-                self.test(format!("Zeige {move_:08X}"));
-            }
-            if passed(1.1) {
-                self.game.into_melee(foe, me, move_);
-            }
-            if passed(1.5) || passed(2.2) {
-                self.game.press("INPUT_MELEE_ATTACK_LIGHT");
-            }
-            if t > 1.1 && self.game.performs(foe, move_) {
-                a.near += dt;
-                a.reacts += if t > 1.5 { dt } else { 0.0 };
-                if a.reacts > a.best_move.0 {
-                    a.best_move = (a.reacts, move_);
-                }
-            }
-            if passed(3.8) {
-                self.test(format!("Gezeigt {move_:08X}: {:.2} s gesehen, davon {:.2} s nach dem Schlag, Abstand {far:.1}", a.near, a.reacts));
-            }
-            return;
+        let Some((rest, over)) = self.bout.as_ref().map(|b| (b.fists_rest(), b.over().is_some())) else { return };
+        // A blow that was on its way may end inside the cover.
+        a.near = if rest { a.near + dt } else { 0.0 };
+        let blow = self.game.melee(me).0;
+        if blow && !a.turn {
+            a.hits[if a.near > 0.5 { 1 } else { 0 }] += 1;
         }
-        self.stage.mute = false;
-        let since = a.part - SHOWN.len() as f32 * EACH;
-        if since - dt <= 0.0 {
-            self.stage.try_block = a.best_move.1;
-            self.test(format!("Dauerschläge beginnen, als Block gezeigt: {:08X}, hielt {:.2} s", a.best_move.1, a.best_move.0));
-        }
-        let Some(b) = self.bout.as_ref() else { return };
-        if since > HAMMER || b.over().is_some() {
-            self.test(format!("Zahlen nach {since:.0} s: Figur {} Treffer, Gegner {} Schläge, {} Treffer, {} Befehle, {} überhört, Leben {:.0} / {:.0}", b.c[0].landed, b.c[1].thrown, b.c[1].landed, b.c[1].ordered, b.c[1].refused, b.c[0].hp, b.c[1].hp));
+        a.turn = blow;
+        a.reacts += if rest { dt } else { 0.0 };
+        if a.part > HAMMER || over {
+            if let Some(b) = self.bout.as_ref() {
+                let text = format!("Zahlen nach {:.0} s: Figur {} Treffer, {} Schläge, davon {} in {:.0} s Deckung, Gegner {} Schläge, {} Treffer, {} Befehle, {} überhört, Leben {:.0} / {:.0}", a.part, b.c[0].landed, a.hits[0] + a.hits[1], a.hits[1], a.reacts, b.c[1].thrown, b.c[1].landed, b.c[1].ordered, b.c[1].refused, b.c[0].hp, b.c[1].hp);
+                self.test(text);
+            }
             self.test("FERTIG".into());
             a.part = f32::MIN;
             return;
         }
-        if far <= 1.6 && a.punch <= 0.0 && !b.fists_rest() {
+        if far <= 1.6 && a.punch <= 0.0 {
             a.punch = 0.65;
             self.game.press("INPUT_MELEE_ATTACK_LIGHT");
-            self.game.nick(foe, me, 10);
+            if !rest {
+                self.game.nick(foe, me, 10);
+            }
         }
     }
 
